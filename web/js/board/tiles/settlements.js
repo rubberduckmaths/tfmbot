@@ -138,7 +138,7 @@ export class SettlementArt {
     for (const [key, list] of L.by) for (const g of list) K.raw(key, g.applyMatrix4(M));
   }
   // a soft dark ring on the ground round a footprint (contact shade on bare Mars, which takes no tile shadows)
-  shadeMat() { return this.mats.shadeAO ||= this.own(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); }
+  shadeMat() { return this.mats.shadeAO ||= this.own(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); }   // (one pass: flat rings, the same picture -- no back-face program)
   halo(S, x, z, rad, a = 0.3, w = 0.035) {
     const seg = 28, R = [rad * 0.8, rad + 0.004, rad + w], Al = [a, a * 0.85, 0], pos = [], col = [], idx = [];
     for (let i = 0; i < 3; i++) for (let j = 0; j < seg; j++) { const t = j / seg * TAU; pos.push(x + Math.cos(t) * R[i], 0.0003, z + Math.sin(t) * R[i]); col.push(0.08, 0.04, 0.02, Al[i]); }
@@ -471,7 +471,7 @@ export class SettlementArt {
     const c = new THREE.Color(), hsl = {};
     for (const m of ctx.g.children) if (m.isMesh && !m.isInstancedMesh && m.material?.map && m.material.map === this.b.forestTex) m.material.color.setRGB(1.7, 1.8, 1.4);   // the forest floor: lighter, less of a black hole under the canopy
     for (const m of ctx.g.children) {
-      if (!m.isInstancedMesh || !m.instanceColor || m.material !== this.b.folMat) continue;
+      if (!m.isInstancedMesh || !m.instanceColor || m.instanceColor.__nm || m.material !== this.b.folMat) continue;   // (__nm: white ones, matnorm.js)
       for (let i = 0; i < m.count; i++) {
         m.getColorAt(i, c); c.getHSL(hsl);
         c.setHSL(hsl.h + (hash2(i, m.count) - 0.5) * 0.07, Math.min(1, hsl.s * 1.2), Math.min(0.5, hsl.l * 1.18 + 0.02));

@@ -17,6 +17,7 @@
 import { cardEl, RES } from '../cards/cards.js';
 import { t, isEnglish } from '../i18n.js';
 import { $, h } from '../dom.js';
+import { asset } from '../assets.js';
 
 export class UiFx {
   constructor({ fast = false } = {}) {
@@ -50,6 +51,9 @@ export class UiFx {
       this.els.set(key, [e, fmt]);
       const cur = this.shown.get(key), was = this.target.get(key);
       this.target.set(key, val);
+      // (freeze: the tutorial explains the production before it shows -- the stocks keep their old values even when the
+      // counters don't tick, reduced motion or fast mode; released like a hold: take / tickTo)
+      if (this.freeze && cur != null && was !== val && /^[rp]\d/.test(name)) { this.held.add(key); e.textContent = fmt(Math.round(cur)); continue; }
       if (cur == null || this.quiet || this.off) { if (cur !== val) this.kgen.set(key, (this.kgen.get(key) || 0) + 1); this.shown.set(key, val); this.ticks.delete(key); continue; }
       if (was !== val && this.holding && /^[rp]\d/.test(name)) { this.held.add(key); e.textContent = fmt(Math.round(cur)); continue; }
       if (was !== val) {
@@ -140,14 +144,12 @@ export class UiFx {
       ], { duration: this.d(760), delay: this.d(i * 120), easing: 'cubic-bezier(.3,.7,.3,1)', fill: 'both' }).finished.then(() => { el.remove(); this.settle(pid); });
     });
   }
-  // a card has landed on a board: the board glows softly, its played-cards count bumps
+  // a card has landed on a board: the board glows softly (the boards no longer show a played-cards count to bump)
   settle(pid) {
     if (this.off) return;
     const panel = $(`.pb[data-p="${pid}"]`);
     if (!panel) return;
     panel.classList.remove('receive'); void panel.offsetWidth; panel.classList.add('receive');
-    const n = panel.querySelectorAll('.foot .fc b')[1];
-    if (n) { n.classList.remove('tick'); void n.offsetWidth; n.classList.add('tick'); }
   }
 
   // ---------------------------------------------------------------- production
@@ -172,7 +174,7 @@ export class UiFx {
       const cells = panel.querySelectorAll('.res .rc');
       const at = (el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
       const fly = (r, from, to, delay) => {
-        const f = h('img', 'uipour'); f.src = `assets/res/${RES[r]}.png`;
+        const f = h('img', 'uipour'); f.src = asset(`res/${RES[r]}.png`);
         f.style.left = `${from[0]}px`; f.style.top = `${from[1]}px`;
         this.layer.appendChild(f);
         const dx = to[0] - from[0], dy = to[1] - from[1];
@@ -197,7 +199,7 @@ export class UiFx {
 
   // ---------------------------------------------------------------- game over
   // the score table (cells tagged data-v) counts up row by row; then the winner's column lights, and a little gold falls
-  gameOver(box, winnerId) {
+  gameOver(box, winnerIds) {          // (the winner, or every player of a true tie)
     if (this.off) return;
     const cells = [...box.querySelectorAll('td[data-v]')];
     const rows = [...new Set(cells.map((c) => c.dataset.r))].filter((r) => r !== 'total');
@@ -212,7 +214,7 @@ export class UiFx {
           c.classList.add('tallied');
         }
         if (r === 'total') setTimeout(() => {
-          for (const c of box.querySelectorAll(`[data-p="${winnerId}"]`)) c.classList.add('winner');
+          for (const id of [].concat(winnerIds)) for (const c of box.querySelectorAll(`[data-p="${id}"]`)) c.classList.add('winner');
           this.confetti();
         }, this.d(950));
       }, this.d(250 + i * 260));
@@ -260,8 +262,8 @@ export class UiFx {
       }
       if (inB) return part;
       return part
-        .replace(/(\d+)\s?(M€|steel|titanium|plants?|energy|heat|cards?)(?![\w-])/g, (m, n, w) => `${n}<img class="li" src="assets/res/${RI[w]}.png" alt="${w}" title="${w}">`)
-        .replace(/\b(city|greenery|ocean)(?= tile|\b)/g, (m, w) => `<img class="li hex" src="assets/tiles/${TI[w]}.png" alt="">${w}`);
+        .replace(/(\d+)\s?(M€|steel|titanium|plants?|energy|heat|cards?)(?![\w-])/g, (m, n, w) => `${n}<img class="li" src="${asset(`res/${RI[w]}.png`)}" alt="${w}" title="${w}">`)
+        .replace(/\b(city|greenery|ocean)(?= tile|\b)/g, (m, w) => `<img class="li hex" src="${asset(`tiles/${TI[w]}.png`)}" alt="">${w}`);
     }).join('').replace(/<b>([^<]{2,60})<\/b>/g, (m, name) => {
       const c = byName?.get(name.replace(/&amp;/g, '&'));
       return c ? `<b class="lc t${c.type}" data-card="${c.id}" title="${name}">${name}</b>` : m;
@@ -279,7 +281,7 @@ export class UiFx {
     return html.split(/(<[^>]+>)/).map((part) => {
       if (part.startsWith('<')) { if (/^<b[\s>]/.test(part)) inB = true; else if (/^<\/b>/.test(part)) inB = false; return part; }
       if (inB) return part;
-      return part.replace(re, (m, n, w) => { const ic = RI.get(w.toLowerCase()); return ic ? `${n}<img class="li" src="assets/res/${ic}.png" alt="${w}" title="${w}">` : m; });
+      return part.replace(re, (m, n, w) => { const ic = RI.get(w.toLowerCase()); return ic ? `${n}<img class="li" src="${asset(`res/${ic}.png`)}" alt="${w}" title="${w}">` : m; });
     }).join('').replace(/<b>([^<]{1,60})<\/b>/g, (m, name) => {
       const c = db?.byAnyName?.(name.replace(/&amp;/g, '&'));
       return c ? `<b class="lc t${c.type}" data-card="${c.id}" title="${name}">${name}</b>` : m;

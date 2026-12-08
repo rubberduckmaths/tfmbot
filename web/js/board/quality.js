@@ -18,7 +18,8 @@
 // hardwareConcurrency), then watches the real frames once the board is on
 // screen and its shaders are compiled (begin(), called from app/): a first 3 s window after a 2.5 s settle (the warm-up benchmark),
 // then every 5 s -- whenever the median frame time of a window is above 28 ms
-// it steps down one level (and remembers that for this device). It never steps up by itself;
+// it steps down one level (and remembers that for this device; there is no loading-screen benchmark since 10-14 -- the
+// start level is a guess from the device and the chip's name). Slow at Low, the app offers the 2D map (onSlow). It never steps up by itself;
 // picking a level in the settings (or ?quality=high|medium|low|auto, not
 // saved) overrides it.
 //
@@ -27,9 +28,19 @@
 // whenever a shader program is compiled after start-up (markWarm(), called
 // once the prewarms have run): a lazy compile mid-game is a hitch.
 export const LEVELS = ['low', 'medium', 'high'];
+// [perf, 2026-10-07] the rendering optimisations, each with a switch for tests and comparisons (on for everyone since
+// the owner's call, 10-07; ?perfab / ?perfc / ?perfd = 0 turns one off, = 1 on; perf.js's perf-frames reports them):
+//   B  board3d.js: the planet's never-seen back left out, the tile shadow map redrawn only when needed; planet.js: the
+//      baked nebula
+//   C  planet.js: the baked cloud field (CloudField) and the regional relief's gradient (board3d.js bakeGrad)
+//   D  board3d.js / batcher.js: the tiles' instanced parts drawn together across the board
+const perfFlag = (key) => { try { const q = new URLSearchParams(location.search).get(key); if (q === '1' || q === '0') return q === '1'; } catch { /* no location */ } return true; };
+export const PERF_B = perfFlag('perfab');
+export const PERF_C = perfFlag('perfc');
+export const PERF_D = perfFlag('perfd');
 const RANK = { low: 0, medium: 1, high: 2 };
 const KEY = 'gfx', AUTO_KEY = 'gfxAuto';
-const SLOW_MS = 28;                  // median frame time that counts as "not smooth"
+export const SLOW_MS = 28;                  // median frame time that counts as "not smooth"
 const WINDOW_MS = 5000;              // ... over this long
 const WARM_MS = 2500;                // frames right after start are compile / upload hitches: ignored
 const FIRST_MS = 3000;               // the first window (the warm-up benchmark) is shorter
@@ -47,6 +58,27 @@ export function deviceGuess() {
   if (coarse && !(mem >= 6 && cores >= 8)) return 'medium';
   return 'high';
 }
+// [perf, 10-10] what the graphics chip's name says (quality.noteGpu): older Intel graphics (HD Graphics, UHD 6xx) ended
+// at Low on every Auto first visit measured (29 of 29), after a 7-28 s benchmark stepping down through High and Medium
+// behind the loading screen -- they start at Low (no benchmark). Other integrated chips (Intel UHD without a number or
+// UHD 7xx, AMD Radeon Vega / Radeon(TM) Graphics APUs) start no higher than Medium, the benchmark still on. Null: no say
+export function weakGpu(name) {
+  const g = String(name || '');
+  if (!/intel/i.test(g)) return /radeon\(tm\) (vega|graphics)|radeon vega/i.test(g) ? 'medium' : null;
+  if (/\bHD Graphics\b|UHD Graphics 6\d\d\b/i.test(g)) return 'low';
+  if (/UHD Graphics/i.test(g)) return 'medium';
+  return null;
+}
+// [owner 10-14] graphics that 3D would only crawl on go straight to the 2D map (app.js, board3d.js): a software renderer (no
+// GPU driver in use) and old chips -- Intel's pre-UHD "HD Graphics", GeForce 200-700 and Radeon HD series, old Mali / Adreno
+// (newer weak chips start 3D at Low and are offered the 2D map in play if it stays slow: Quality.onSlow)
+export function too2d(name) {
+  const g = String(name || '');
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(g) || /intel.*\bHD Graphics\b/i.test(g)
+    || /GeForce (GTX? )?[2-7]\d\d\b|Radeon HD [2-7]\d{3}\b|Mali-[2-4]\d\d\b|Adreno \(TM\) [2-4]\d\d\b/i.test(g);
+}
+// the player chose the 3D globe (Settings > Board view, or ?board=3d): never sent to the 2D map on their behalf
+export function chose3d() { try { return new URLSearchParams(location.search).get('board') === '3d' || lsGet('boardView') === '3d'; } catch { return false; } }
 // a learned auto level is only reused on the same kind of screen
 function deviceSig() { return `${screen.width}x${screen.height}@${devicePixelRatio}`; }
 
@@ -59,6 +91,7 @@ class Quality {
     this.setting = this.forced || (LEVELS.includes(saved) ? saved : 'auto');
     this.listeners = [];
     this.times = [];                 // [t, ms] frame intervals of the current window
+    this.slowFloor = 0;              // slow windows in a row at the floor (frame: onSlow)
     this.t0 = performance.now();
     this.started = false;            // begin(): the game is on screen (loading-screen frames say nothing)
     this.level = this.setting === 'auto' ? this.autoStart() : this.setting;
@@ -69,8 +102,24 @@ class Quality {
   autoStart() {
     const guess = deviceGuess();
     const [lv, sig] = String(lsGet(AUTO_KEY) || '').split('|');
-    if (!this.forced && LEVELS.includes(lv) && sig === deviceSig() && RANK[lv] < RANK[guess]) return lv;
+    this.learned = !this.forced && LEVELS.includes(lv) && sig === deviceSig();   // (measured on this device before)
+    if (this.learned && RANK[lv] < RANK[guess]) return lv;
     return guess;
+  }
+  // the WebGL renderer's name (board3d.js, as soon as it has a context): a software renderer (SwiftShader, llvmpipe,
+  // Microsoft Basic Render) gets Low under Auto at once -- before anything is built at a higher level; a weak
+  // integrated chip (weakGpu) starts at its level
+  noteGpu(name) {
+    this.gpu = String(name || '');
+    this.software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(this.gpu);
+    // (not for automated browsers: the tests run on SwiftShader and must see the globe)
+    let bot = false; try { bot = !!navigator.webdriver; } catch { /* no navigator */ }
+    this.prefer2d = too2d(this.gpu) && !chose3d() && !bot;
+    if (this.software && this.setting === 'auto' && !this.forced) this.setLevel('low');
+    else if (this.setting === 'auto' && !this.forced && !this.learned) {          // (a level learned on this device stays)
+      const w = weakGpu(this.gpu);
+      if (w && RANK[w] < RANK[this.level]) this.setLevel(w);
+    }
   }
   // the board is on screen -- the warm-up benchmark starts now
   begin() {
@@ -118,10 +167,22 @@ class Quality {
     const med = median(this.times);
     this.times = [];
     this.nextCheck = now + WINDOW_MS;
+    // [owner 10-14] slow at the floor -- Low, or a level the player chose -- for two windows running: the app offers the 2D
+    // map (onSlow, once a session)
+    if (med > SLOW_MS && (this.setting !== 'auto' || this.level === 'low')) {
+      if (++this.slowFloor >= 2 && !this.slowSaid) { this.slowSaid = true; try { this.onSlow?.(med); } catch (e) { console.warn('onSlow', e); } }
+    } else this.slowFloor = 0;
     if (this.setting !== 'auto' || med <= SLOW_MS || this.level === 'low') return false;
+    this.stepDown(med, `over ${WINDOW_MS / 1000} s`);
+    return true;
+  }
+  // Auto: one level down (remembered for this device) when frames take longer than SLOW_MS (frame()). True if it stepped.
+  stepDown(med, what = '') {
+    if (this.setting !== 'auto' || this.level === 'low' || !(med > SLOW_MS)) return false;
     const to = LEVELS[this.rank - 1];
     lsSet(AUTO_KEY, `${to}|${deviceSig()}`);
-    console.info(`[gfx] auto: median frame ${med.toFixed(1)} ms over ${WINDOW_MS / 1000} s -> ${to}`);
+    this.learned = true;
+    console.info(`[gfx] auto: median frame ${med.toFixed(1)} ms ${what} -> ${to}`);
     this.setLevel(to);
     return true;
   }
@@ -165,4 +226,61 @@ function median(a) {
   return s[s.length >> 1];
 }
 
+// [owner 10-15] frame pacing. The browser calls the 3D loop once per screen refresh (60 Hz up to 144-240 Hz on gaming
+// monitors), and the board drew every one of them: a 2080 SUPER ran a late-game board flat out at 144 fps and "cooked".
+// The loop now draws on every k-th refresh, k whole so the frames stay evenly spaced:
+//   smooth  (default) about 60 fps: 60 Hz -> 60, 120 -> 60, 144 -> 72, 165 -> 82, 240 -> 60; idle (no input for
+//           IDLE_MS and nothing moving on the board) about 30: 60 Hz -> 30, 144 -> 36, 165 -> 33
+//   saver   about 30 fps, always
+//   max     every refresh (the old behaviour)
+// (never below the screen's rate where that is already under the target: a 25 fps machine stays at 25, idle or not)
+// The refresh rate is read from the loop's own callback spacing (a low percentile: a drawn frame's callback can come a
+// refresh late, a skipped one never does); browsers do not tell it otherwise. Settings > Frame rate, or ?fps=smooth|saver|max
+// (not saved)
+export const FPS_MODES = ['smooth', 'saver', 'max'];
+const FPS_KEY = 'fps';
+const IDLE_MS = 4000;
+class Pacer {
+  constructor() {
+    let q = null;
+    try { q = new URLSearchParams(location.search).get('fps'); } catch { /* no location */ }
+    const saved = lsGet(FPS_KEY);
+    this.forced = FPS_MODES.includes(q) ? q : null;
+    this.mode = this.forced || (FPS_MODES.includes(saved) ? saved : 'smooth');
+    this.ring = new Float32Array(64); this.n = 0;
+    this.period = 1000 / 60;         // ms between refreshes (estimated)
+    this.k = 1; this.kDrawn = 1;     // refreshes per drawn frame: now, and at the last drawn frame
+    this.lastTick = 0; this.lastDraw = 0;
+    this.input = performance.now();
+    try {
+      const wake = () => { this.input = performance.now(); };
+      for (const ev of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart']) addEventListener(ev, wake, { capture: true, passive: true });
+    } catch { /* no DOM */ }
+  }
+  choose(mode) { if (!FPS_MODES.includes(mode)) return; this.mode = mode; this.forced = null; lsSet(FPS_KEY, mode === 'smooth' ? null : mode); }
+  get hz() { return 1000 / this.period; }
+  // every animation-loop callback (board3d.js): true = draw this one. busy: something is moving on the board (tweens)
+  tick(now, busy) {
+    const raw = now - this.lastTick;
+    this.lastTick = now;
+    if (raw > 0.5 && raw < 100) {
+      this.ring[this.n++ % this.ring.length] = raw;
+      if (this.n % 32 === 0) { const s = Array.from(this.ring.subarray(0, Math.min(this.n, this.ring.length))).sort((a, b) => a - b); this.period = s[s.length >> 2]; }
+    }
+    if (this.mode === 'max') { this.k = 1; }
+    else {
+      const fps = this.mode === 'saver' || (!busy && now - this.input > IDLE_MS) ? 30 : 60;
+      this.k = Math.max(1, Math.floor(this.hz / fps + 0.1));
+      if (now - this.lastDraw < (this.k - 0.5) * this.period) return false;
+    }
+    this.kDrawn = Math.max(this.k, this.kDrawn);
+    this.lastDraw = now;
+    return true;
+  }
+  // a drawn frame's interval as the slow checks should see it: the time spent waiting for the cap is not slowness
+  // (a 30 fps cap's 33 ms frame is on time). After the call, the next frame starts from the current k
+  late(ms) { const w = Math.max(0, this.kDrawn * this.period - 1000 / 60); this.kDrawn = this.k; return ms - w; }
+}
+
 export const gfx = new Quality();
+gfx.pace = new Pacer();

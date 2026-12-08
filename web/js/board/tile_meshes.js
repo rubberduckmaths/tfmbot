@@ -3,8 +3,13 @@
 import * as THREE from 'three';
 import { gfx } from './quality.js';
 import { mergeGeometries, mergeVertices } from '../../vendor/BufferGeometryUtils.js';
-import { CITY, DEC, ECO_DOME_S, ECO_FEAT, ECO_PATH, ECO_PLAZA, ECO_POND, ECO_SPOKES, ECO_V, ECO_Y, MARK, MARK_CLEAR, cityGroundTex, clearingTex, ecoGroundTex, ecoPondPts, facadeTex, glassTex, groundTex, inClearing, lumpy, markerTex, shadeByHeight, srand, vhash } from './model_kit.js';
+import { CITY, CITY_FINE, DEC, ECO_DOME_S, ECO_FEAT, ECO_PATH, ECO_PLAZA, ECO_POND, ECO_SPOKES, ECO_V, ECO_Y, MARK, MARK_CLEAR, cityGroundTex, clearingTex, ecoGroundTex, ecoPondPts, facadeTex, glassTex, groundTex, inClearing, lumpy, markerTex, shadeByHeight, srand, vhash } from './model_kit.js';
 import { HEX_R, SPECIAL_ICON, TILE } from './layout.js';
+import { asset } from '../assets.js';
+
+// the glass domes (a city's, the biodome): standard material, a touch of metalness standing in for the clear coat they
+// had as physical ones (its second highlight: a higher reflectance) -- one program fewer (~100 KB of GLSL)
+const GLASS_METAL = 0.045;
 
 export class BoardTiles {
   // ---------------------------------------------------------------- tiles
@@ -119,14 +124,18 @@ export class BoardTiles {
     // with rooftop plant, podium + tower, stepped setback towers and round
     // glass towers downtown, small parks on empty blocks, a plaza round the
     // marker. Facade textures tile by real size so floors match across tiers.
-    const city = (seed, n, tall, gold, capitol = false) => {
-      wall(0x262a33);
-      top(new THREE.MeshStandardMaterial({ map: this.cityTex ||= cityGroundTex(), roughness: 0.9 }));
+    const city = (seed, n, tall, gold, capitol = false, dense = 0) => {   // (dense 0..1: the standard late-game city -- city_parts.js)
+      wall(0x5e5048);
+      // the dense city (the standard late-game one) on the finer grid, near Tharsis Republic's city (owner 10-17)
+      const G = dense > 0 && !capitol ? CITY_FINE : CITY;
+      const gtex = G === CITY ? (this.cityTex ||= cityGroundTex()) : (this.cityTexFine ||= cityGroundTex(CITY_FINE));
+      // (the streets glow faintly: they lie in the towers' shade -- model_kit.js facadeTex, the sandstone & teal look)
+      top(new THREE.MeshStandardMaterial({ map: gtex, emissive: 0xffffff, emissiveMap: gtex, emissiveIntensity: 0.15, roughness: 0.9 }));
       decal('city');
       const r = srand(seed + 3);
       const CK = this.cityKit ||= {
-        facade: new THREE.MeshStandardMaterial({ map: facadeTex(false), emissiveMap: facadeTex(true), emissive: 0xffd49a, emissiveIntensity: 0.55, roughness: 0.55, metalness: 0.25, vertexColors: true }),
-        glass: new THREE.MeshStandardMaterial({ map: glassTex(false), emissiveMap: glassTex(true), emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.15, metalness: 0.55, vertexColors: true }),
+        facade: new THREE.MeshStandardMaterial({ map: facadeTex(false), emissiveMap: facadeTex(true), emissive: 0xffe8c8, emissiveIntensity: 0.45, roughness: 0.6, metalness: 0.05, vertexColors: true }),
+        glass: new THREE.MeshStandardMaterial({ map: glassTex(false), emissiveMap: glassTex(true), emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.2, metalness: 0.15, vertexColors: true }),
         roof: new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0.15, vertexColors: true }),
         lamp: new THREE.MeshBasicMaterial({ vertexColors: true }),
         marble: new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.05, vertexColors: true }),
@@ -184,10 +193,137 @@ export class BoardTiles {
         quad(B[buf], [[x1, y0, z1], [x1, y0, z0], [cx, y1, z0], [cx, y1, z1]], nr, [[0, 0], [0, 0], [0, 0], [0, 0]], c);
       };
       const C = (h, s2, l) => new THREE.Color().setHSL(h, s2, l);
-      const facadeTint = () => gold ? C(0.12 + r() * 0.03, 0.55, 0.62 + r() * 0.1) : [C(0.6, 0.12, 0.86), C(0.1, 0.18, 0.84), C(0.58, 0.2, 0.74), C(0.08, 0.1, 0.9), C(0, 0, 0.8)][Math.floor(r() * 5)];
-      const glassTint = () => gold ? C(0.11, 0.6, 0.7) : [C(0.58, 0.3, 0.82), C(0.5, 0.25, 0.8), C(0.62, 0.35, 0.78)][Math.floor(r() * 3)];
-      const roofC = () => gold ? C(0.11, 0.45, 0.42 + r() * 0.12) : C(0.6, 0.06, 0.45 + r() * 0.15);
-      const dark = C(0.6, 0.1, 0.22), metal = C(0.58, 0.08, 0.62), green = C(0.28, 0.45, 0.3), red = new THREE.Color(1, 0.2, 0.15), yellow = C(0.13, 0.9, 0.55), warm = new THREE.Color(1, 0.85, 0.55);
+      const facadeTint = () => gold ? C(0.12 + r() * 0.03, 0.55, 0.62 + r() * 0.1) : [C(0.09, 0.35, 0.86), C(0.07, 0.4, 0.82), C(0.11, 0.3, 0.88), C(0.08, 0.25, 0.9), C(0.1, 0.45, 0.8)][Math.floor(r() * 5)];
+      const glassTint = () => gold ? C(0.11, 0.6, 0.7) : [C(0.48, 0.5, 0.75), C(0.5, 0.45, 0.78), C(0.46, 0.5, 0.72)][Math.floor(r() * 3)];
+      const roofC = () => gold ? C(0.11, 0.45, 0.42 + r() * 0.12) : C(0.09, 0.2, 0.6375 + r() * 0.085);   // (15 % darker, owner 10-10)
+      // sci-fi details (owner: "the building themselves can be a little more scifi"): glowing amber edge strips on the
+      // towers, a halo ring and glass cap on round towers, lit pads on stepped ones, glass habitat domes on some low
+      // roofs -- chosen by a hash of the block, no random draws, so every building stays where it was
+      const SF = !gold, acc = new THREE.Color(1, 0.82, 0.5), dmt = new THREE.Color(0.6, 0.95, 0.9);
+      const hsh = (gx, gy, k) => { const v = Math.sin(gx * 127.1 + gy * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); };
+      const hss = (gx, gy, k) => hsh(gx + seed * 0.731, gy - seed * 0.377, k);   // (seeded: each dense city its own mix -- hsh is the same in every city)
+      const strips = (cx, cz, y0, w, d, h) => { for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) box('lamp', null, cx + sx * w / 2, cz + sz * d / 2, y0, 0.0045, h, 0.0045, acc); };
+      // a solid lit ring round the y axis (a torus: a one-sided band showed as a broken arc)
+      const ring = (cx, cz, y, R, t, c, seg = 32, ts = 6) => {
+        const P = (i, j) => { const a = i / seg * 6.2832, b = j / ts * 6.2832, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+          return [[cx + ca * (R + t * cb), y + t * sb, cz + sa * (R + t * cb)], [ca * cb, sb, sa * cb]]; };
+        for (let i = 0; i < seg; i++) for (let j = 0; j < ts; j++) {
+          const [p00, n00] = P(i, j), [p10, n10] = P(i + 1, j), [p11, n11] = P(i + 1, j + 1), [p01, n01] = P(i, j + 1);
+          tri(B.lamp, [p00, p10, p11], [n00, n10, n11], [[0, 0], [0, 0], [0, 0]], c); tri(B.lamp, [p00, p11, p01], [n00, n11, n01], [[0, 0], [0, 0], [0, 0]], c);
+        }
+      };
+      const solar = C(0.62, 0.5, 0.25);
+      // a cone's slice, its side only (r0 at y0, r1 at y1): the needle's flared foot and its saucer
+      const frustum = (buf, cx, cz, y0, r0, y1, r1, seg, c) => {
+        const sl = Math.atan2(r0 - r1, y1 - y0), n = (a) => [Math.cos(a) * Math.cos(sl), Math.sin(sl), Math.sin(a) * Math.cos(sl)], P = (a, rr, y) => [cx + Math.cos(a) * rr, y, cz + Math.sin(a) * rr];
+        for (let i = 0; i < seg; i++) {
+          const a0 = i / seg * 6.2832, a1 = (i + 1) / seg * 6.2832;
+          tri(B[buf], [P(a0, r0, y0), P(a1, r0, y0), P(a1, r1, y1)], [n(a0), n(a1), n(a1)], [[0, 0], [0, 0], [0, 0]], c);
+          tri(B[buf], [P(a0, r0, y0), P(a1, r1, y1), P(a0, r1, y1)], [n(a0), n(a1), n(a0)], [[0, 0], [0, 0], [0, 0]], c);
+        }
+      };
+      const white = C(0.1, 0.08, 0.92), galaxyGold = C(0.08, 0.78, 0.55);
+      // a saucer at height h (glass underneath, a lit rim, a low roof) round a column of radius cr
+      // a lofted tower: rings of points (local x, z) at heights, the same count each, joined ring to ring; uv by the
+      // perimeter and the height, so facade and glass textures tile as on the boxes; smooth normals (or flat facets)
+      const loft = (buf, rings, c, { flat = false, cap = 'roof', capC = null } = {}) => {
+        const n = rings[0].pts.length, V = (k, i) => { const R = rings[Math.max(0, Math.min(rings.length - 1, k))], q = R.pts[(i + n) % n]; return [q[0], R.y, q[1]]; };
+        const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const nrm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+        const out = (k, i, v) => { const R = rings[Math.max(0, Math.min(rings.length - 1, k))]; let cx = 0, cz = 0; for (const q of R.pts) { cx += q[0]; cz += q[1]; } const p0 = V(k, i), d = [p0[0] - cx / n, 0, p0[2] - cz / n]; return d[0] * v[0] + d[2] * v[2] < 0 ? [-v[0], -v[1], -v[2]] : v; };
+        const vn = (k, i) => out(k, i, nrm(crs(sub(V(k + 1, i), V(k - 1, i)), sub(V(k, i + 1), V(k, i - 1)))));
+        for (let k = 0; k + 1 < rings.length; k++) {
+          let u = uo;
+          for (let i = 0; i < n; i++) {
+            const a0 = V(k, i), a1 = V(k, i + 1), b0 = V(k + 1, i), b1 = V(k + 1, i + 1), L = Math.hypot(a1[0] - a0[0], a1[2] - a0[2]) / UW;
+            const U = [[u, a0[1] / UH + vo], [u + L, a1[1] / UH + vo], [u + L, b1[1] / UH + vo], [u, b0[1] / UH + vo]];
+            if (flat) { const f = out(k, i, nrm(crs(sub(b0, a0), sub(a1, a0)))); quad(B[buf], [a0, a1, b1, b0], f, U, c); }
+            else { const N0 = vn(k, i), N1 = vn(k, i + 1), M1 = vn(k + 1, i + 1), M0 = vn(k + 1, i); tri(B[buf], [a0, a1, b1], [N0, N1, M1], [U[0], U[1], U[2]], c); tri(B[buf], [a0, b1, b0], [N0, M1, M0], [U[0], U[2], U[3]], c); }
+            u += L;
+          }
+        }
+        if (cap) { const T = rings[rings.length - 1]; let cx = 0, cz = 0; for (const q of T.pts) { cx += q[0]; cz += q[1]; } const ctr = [cx / n, T.y, cz / n];
+          for (let i = 0; i < n; i++) { const q0 = T.pts[i], q1 = T.pts[(i + 1) % n]; tri(B[cap], [ctr, [q0[0], T.y, q0[1]], [q1[0], T.y, q1[1]]], [[0, 1, 0], [0, 1, 0], [0, 1, 0]], [[0, 0], [0, 0], [0, 0]], capC || c); } }
+      };
+      // cross-sections (unit size): a function of the angle, sampled; the families' rings
+      const sect = (N, f) => Array.from({ length: N }, (_, i) => { const a = i / N * 6.2832; const r0 = f(a); return [Math.cos(a) * r0, Math.sin(a) * r0]; });
+      const SQUARE = [[1, 0], [0, 1], [-1, 0], [0, -1]];                                             // (a diamond: a square turned 45)
+      const ROUND3 = sect(36, (a) => 1 + 0.28 * Math.cos(3 * a)), CIRCLE = sect(32, () => 1), RRECT = sect(40, (a) => 1 / Math.pow(Math.pow(Math.abs(Math.cos(a)), 4) + Math.pow(Math.abs(Math.sin(a) / 0.62), 4), 0.25));
+      const xform = (pts, sx, sz, rot, dx, dz) => pts.map(([x, z]) => { const X = x * sx, Z = z * sz, c0 = Math.cos(rot), s0 = Math.sin(rot); return [dx + X * c0 - Z * s0, dz + X * s0 + Z * c0]; });
+      const rings = (K, y0, y1, fn) => Array.from({ length: K + 1 }, (_, k) => { const t = k / K, o = fn(t); return { y: y0 + (y1 - y0) * t, pts: xform(o.pts, o.sx, o.sz ?? o.sx, o.rot || 0, o.dx || 0, o.dz || 0) }; });
+      const FORCE = (() => { try { return new URLSearchParams(location.search).get('towers'); } catch { return null; } })();
+      const POOL = ['shard', 'twist', 'skypad', 'lean', 'waist', 'rocket', 'plates', 'terraces', 'ring', 'slab'];
+      const famOf = (gx, gy) => (FORCE && POOL.includes(FORCE) ? FORCE
+        : dense > 0 ? POOL[Math.floor(hss(gx, gy, 23) * POOL.length) % POOL.length]          // (dense: a seeded pick -- the modulo made diagonal stripes)
+        : POOL[(((gx * 3 + gy * 4 + seed) % POOL.length) + POOL.length) % POOL.length]);
+      // one sci-fi tower of family fam on a block (local frame set), returns its top; no random draws
+      const famTower = (fam, { gx, gy, fw, fd, pod, hgt, tc, rc, sideB, ox = 0, tw = fw * 0.64, td = fd * 0.64 }) => {
+        const m = Math.min(fw, fd), H2 = hgt * 1.08, ht = hsh(gx, gy, 16), dir = ht < 0.5 ? 1 : -1;
+        if (fam === 'shard') {                                         // a glass shard: a diamond tapering to a point, splinters
+          const R = m * 0.5;
+          loft('glass', rings(10, pod, H2 * 1.12, (t) => ({ pts: SQUARE, sx: R * Math.pow(1 - t, 0.9) + 0.002, rot: 0.3 * t, dx: m * 0.06 * t, dz: -m * 0.04 * t })), tc, { flat: true, cap: null });
+          for (const [ox2, oz2, top] of [[m * 0.1, m * 0.05, 1.2], [-m * 0.04, -m * 0.09, 1.16]]) loft('glass', rings(3, H2 * 0.92, H2 * top, (t) => ({ pts: SQUARE, sx: R * 0.16 * (1 - t) + 0.001, rot: 0.8, dx: ox2 + m * 0.02 * t, dz: oz2 })), tc, { flat: true, cap: null });
+          return H2 * 1.2;
+        }
+        if (fam === 'twist') {                                         // a rounded triangle turning 120 degrees, tapering, lit lobe edges
+          const R = m * 0.4, tw2 = dir * 2.094;
+          loft('glass', rings(16, pod, H2, (t) => ({ pts: ROUND3, sx: R * (1 - 0.42 * t), rot: tw2 * t })), tc, { cap: 'roof', capC: rc });
+          for (let l = 0; l < 3; l++) loft('lamp', rings(16, pod, H2, (t) => { const a = tw2 * t + l * 2.094, rr = R * (1 - 0.42 * t) * 1.28; return { pts: TINY, sx: 0.0028, dx: Math.cos(a) * rr, dz: Math.sin(a) * rr }; }), acc, { cap: null });
+          return H2;
+        }
+        if (fam === 'lean') {                                          // a rounded tower curving into a lean
+          const R = m * 0.36;
+          loft('glass', rings(16, pod, H2, (t) => ({ pts: RRECT, sx: R, sz: R, rot: 0.25 * t, dx: dir * m * 0.34 * t * t, dz: 0 })), tc, { cap: 'roof', capC: rc });
+          return H2;
+        }
+        if (fam === 'waist') {                                         // a glass hyperboloid, pinched, a slight twist
+          const R = m * 0.4;
+          loft('glass', rings(16, pod, H2, (t) => ({ pts: CIRCLE, sx: R * (1 - 0.38 * Math.sin(Math.PI * t)), rot: 0.6 * t })), tc, { cap: 'roof', capC: rc });
+          ring(0, 0, H2, R * 1.02, 0.0025, acc); return H2;
+        }
+        if (fam === 'plates') {                                        // floor plates turning up a glass core
+          const R = m * 0.44, nP = Math.max(6, Math.round((H2 - pod) / 0.03));
+          loft('glass', rings(8, pod, H2, () => ({ pts: CIRCLE, sx: R * 0.7 })), tc, { cap: 'roof', capC: rc });
+          for (let k = 0; k < nP; k++) { const y0 = pod + (H2 - pod) * (k + 1) / nP - 0.004, rot = dir * k * 0.16;
+            loft('roof', [{ y: y0, pts: xform(RRECT, R, R, rot, 0, 0) }, { y: y0 + 0.005, pts: xform(RRECT, R, R, rot, 0, 0) }], white, { cap: 'roof', capC: white }); }
+          return H2;
+        }
+        if (fam === 'terraces') {                                      // a slab with green balconies every few floors
+          box(sideB, 'roof', ox, 0, pod, tw, hgt - pod, td, tc, rc);
+          for (let yy = pod + 0.04; yy < hgt - 0.02; yy += 0.045) box('roof', 'roof', ox, 0, yy, tw * 1.08, 0.006, td * 1.08, green);
+          return hgt;
+        }
+        if (fam === 'skypad') {                                        // saucers stacked on a column
+          const cr = m * 0.1;
+          cyl('roof', null, 0, 0, pod, cr, hgt - pod, 12, white);
+          [[0.45, 0.8], [0.72, 1], [1, 0.7]].forEach(([f, k]) => saucer(pod + (hgt - pod) * f, m * 0.38 * k, cr, tc, rc));
+          return hgt + 0.01;
+        }
+        if (fam === 'rocket') {                                        // rocket-inspired: a skirt, a body, a long taper
+          const R = m * 0.21, hs = pod + 0.03, hb = pod + (hgt - pod) * 0.62;
+          frustum('roof', 0, 0, pod, R * 1.55, hs, R, 20, white); cyl(sideB, null, 0, 0, hs, R, hb - hs, 20, tc);
+          frustum('roof', 0, 0, hb, R, hgt + 0.03, R * 0.1, 20, white); frustum('roof', 0, 0, hgt + 0.03, R * 0.1, hgt + 0.055, 0.0005, 10, white);
+          ring(0, 0, hb, R * 1.03, 0.0028, acc); ring(0, 0, hs + (hb - hs) * 0.5, R * 1.03, 0.0028, acc);
+          return hgt + 0.055;
+        }
+        if (fam === 'ring') {                                          // glass, three lit rings
+          const R = m * 0.24;
+          cyl('glass', 'roof', 0, 0, pod, R, hgt - pod, 20, tc, rc);
+          for (const f of [0.45, 0.65, 0.85]) ring(0, 0, pod + (hgt - pod) * f, R * 1.35, 0.003, acc);
+          cyl('roof', 'roof', 0, 0, hgt, R * 1.08, 0.006, 20, metal); return hgt + 0.006;
+        }
+        box(sideB, 'roof', ox, 0, pod, tw, hgt - pod, td, tc, rc);   // a slab: edges and a lit collar
+        box('roof', 'roof', ox, 0, hgt, tw * 1.02, 0.006, td * 1.02, dark);
+        strips(ox, 0, pod, tw, td, hgt - pod); box('lamp', null, ox, 0, pod + (hgt - pod) * 0.62, tw * 1.03, 0.005, td * 1.03, acc);
+        return hgt + 0.006;
+      };
+      const ANTENNA = new Set(['skypad', 'ring', 'slab']);             // (the families that may carry the spire)
+      const TINY = sect(6, () => 1);                                                          // (a lit line's cross-section)
+      const saucer = (h, R, cr, under, roof) => {
+        frustum('glass', 0, 0, h - 0.012, cr, h, R, 24, under); ring(0, 0, h, R, 0.0025, acc);
+        frustum('roof', 0, 0, h, R, h + 0.008, R * 0.58, 24, roof); cyl('roof', 'roof', 0, 0, h + 0.008, R * 0.58, 0.001, 16, roof);
+      };
+      const dark = gold ? C(0.6, 0.1, 0.22) : C(0.08, 0.3, 0.4), metal = C(0.58, 0.08, 0.62), green = C(0.28, 0.45, 0.3), red = new THREE.Color(1, 0.2, 0.15), yellow = C(0.13, 0.9, 0.55), warm = new THREE.Color(1, 0.85, 0.55);
       // rooftop plant on a flat roof at height y over a w x d footprint
       const roofStuff = (y, w, d, big) => {
         const k = 1 + Math.floor(r() * (big ? 3 : 2));
@@ -200,10 +336,11 @@ export class BoardTiles {
         for (let i = 0; i < 4; i++) { const a = i / 4 * 6.28 + 0.78; box('lamp', 'lamp', Math.cos(a) * 0.031, Math.sin(a) * 0.031, y + 0.004, 0.005, 0.004, 0.005, warm); } };
       // park on an empty block: lawn, a few trees (instanced after)
       const parkTrees = [];
-      const lim = HEX_R * 0.8, bw = (CITY.sx - CITY.street) / HEX_R, bd = (CITY.sy - CITY.street) / HEX_R;   // block size in W units
+      const lim = HEX_R * 0.8, bw = (G.sx - G.street) / HEX_R, bd = (G.sy - G.street) / HEX_R;   // block size in W units
       let tallest = { h: 0 };
-      for (let gx = -4; gx <= 4; gx++) for (let gy = -5; gy <= 5; gy++) {
-        const x = gx * CITY.sx, y = gy * CITY.sy;
+      const NX = G === CITY ? 4 : Math.ceil(0.5 / G.sx), NY = G === CITY ? 5 : Math.ceil(0.5625 / G.sy);
+      for (let gx = -NX; gx <= NX; gx++) for (let gy = -NY; gy <= NY; gy++) {
+        const x = gx * G.sx, y = gy * G.sy;
         const ax = Math.abs(x), ay = Math.abs(y);
         if (ax > Math.sqrt(3) / 2 * lim || ay > lim - ax / Math.sqrt(3)) continue;
         const dm = Math.hypot(x - MARK.x, y - MARK.y);
@@ -223,36 +360,88 @@ export class BoardTiles {
         const d = Math.hypot(x, y) / HEX_R;
         const core = Math.max(0, 1 - d / 0.55);                  // downtown in the middle
         const nearMark = dm < 0.2;
-        if (r() < 0.14 && !nearMark) {                              // a small park
+        if (r() < 0.14 * (1 - 0.85 * dense) && !nearMark) {   // a small park (few once the city is dense)
           box('roof', 'roof', 0, 0, 0.001, bw * 0.96, 0.005, bd * 0.96, C(0.28, 0.4, 0.32 + r() * 0.06));
-          for (let i = 0; i < 3; i++) parkTrees.push({ x: x + (r() - 0.5) * CITY.sx * 0.6, y: y + (r() - 0.5) * CITY.sy * 0.6, lift: H, s: 0.45 + r() * 0.2, rot: r() * 6.28, c: C(0.27 + r() * 0.06, 0.5, 0.28 + r() * 0.08) });
+          for (let i = 0; i < 3; i++) parkTrees.push({ x: x + (r() - 0.5) * G.sx * 0.6, y: y + (r() - 0.5) * G.sy * 0.6, lift: H, s: 0.45 + r() * 0.2, rot: r() * 6.28, c: C(0.27 + r() * 0.06, 0.5, 0.28 + r() * 0.08) });
           continue;
         }
-        const tower = !nearMark && r() < 0.15 + core * 0.6 + (capitol ? 0.2 : 0) && !(capitol && gy > 0 && Math.abs(gx) <= 2);   // the capital keeps the view down its mall open
-        let hgt = (tower ? 0.22 + core * 0.3 + r() * 0.15 : 0.07 + r() * 0.12) * tall;
+        const tower = !nearMark && r() < 0.15 + core * 0.6 + (capitol ? 0.2 : 0) + 0.55 * dense && !(capitol && gy > 0 && Math.abs(gx) <= 2);   // the capital keeps the view down its mall open
+        let hgt = (tower ? 0.22 + core * 0.3 + r() * 0.15 : 0.07 + r() * 0.12 + 0.06 * dense) * tall;
         if (nearMark) hgt = Math.min(hgt, y > MARK.y - 0.04 ? 0.055 : 0.09);   // low-rise round the plaza, lowest between it and the viewer
         const fw = bw * (0.9 + r() * 0.06), fd = bd * (0.9 + r() * 0.06);
         const fc = facadeTint(), rc = roofC();
         if (!tower) {                                             // low / mid rise
-          if (r() < 0.35 && hgt > 0.1) {                          // L-shaped: two wings
+          const ls = r() < 0.35 && hgt > 0.1;
+          if (ls) {                                               // L-shaped: two wings
             box('facade', 'roof', -fw * 0.2, 0, 0, fw * 0.6, hgt, fd, fc, rc);
             box('facade', 'roof', fw * 0.3, fd * 0.2, 0, fw * 0.4, hgt * 0.7, fd * 0.6, fc, rc);
           } else box('facade', 'roof', 0, 0, 0, fw, hgt, fd, fc, rc);
-          roofStuff(hgt, fw * 0.6, fd * 0.8, false);
+          const hd = hsh(gx, gy, 1), wx = ls ? -0.2 * fw : 0, ww = ls ? 0.6 * fw : fw;   // (the tall wing of an L)
+          const domed = SF && hgt > 0.06 && hd < 0.35;
+          if (domed) { dome('glass', 0, 0, hgt, Math.min(fw, fd) * 0.3, 0.85, 14, 5, dmt); cyl('lamp', null, 0, 0, hgt, Math.min(fw, fd) * 0.305, 0.003, 14, acc); }   // a habitat dome
+          else if (SF && hd < 0.6) {                                                         // an antenna mast, its tip lit
+            const ax = wx + (hsh(gx, gy, 4) - 0.5) * ww * 0.6, az = (hsh(gx, gy, 5) - 0.5) * fd * 0.6, ah = 0.035 + hsh(gx, gy, 6) * 0.035;
+            cyl('roof', 'roof', ax, az, hgt, 0.0022, ah, 6, metal); box('lamp', 'lamp', ax, az, hgt + ah, 0.0045, 0.0045, 0.0045, acc);
+          } else if (SF && hd < 0.8) {                                                       // solar panels in rows
+            for (let k = 0; k < 3; k++) box('roof', 'roof', wx + (k - 1) * ww * 0.28, 0, hgt + 0.002, ww * 0.22, 0.004, fd * 0.7, solar);
+          }
+          const solarRoof = SF && hd >= 0.6 && hd < 0.8;                                    // (the solar branch above)
+          { const keep = B.roof; if (domed || solarRoof) B.roof = []; roofStuff(hgt, fw * 0.6, fd * 0.8, false); B.roof = keep; }   // (a dome or panels: the clutter's draws, not its boxes)
         } else {
           const style = r(), glassy = r() < 0.35;
+          // [owner 10-17] the dense late-game city mixes in the older towers (stepped setbacks, plain slabs and glass rounds, twin
+          // towers, Art Deco crowns) and a more uneven skyline; sfT = this tower's sci-fi details
+          const old = dense > 0 && hss(gx, gy, 21) < 0.35 * dense, os = hss(gx, gy, 22), sfT = SF && !old;
+          // (owner 11-01: the standard late-game towers were "a little too tall and thin", then "a little taller" again: 90 % of the
+          // height, a milder jitter, capped at 0.82)
+          if (dense > 0) hgt = Math.min(0.82, hgt * 0.9 * (1 + dense * (hss(gx, gy, 24) - 0.5) * 0.5));
           const pod = 0.035 + r() * 0.03;
           box('facade', 'roof', 0, 0, 0, fw, pod, fd, fc, rc);                               // podium
           const sideB = glassy ? 'glass' : 'facade', tc = glassy ? glassTint() : fc;
           let topY;
-          if (style < 0.3 && core > 0.25) {                                                   // round glass tower
-            const rad = Math.min(fw, fd) * 0.36;
-            cyl('glass', 'roof', 0, 0, pod, rad, hgt - pod, 18, glassTint(), rc);
-            cyl('roof', 'roof', 0, 0, hgt, rad * 1.06, 0.008, 18, metal);
-            cyl('roof', 'roof', 0, 0, hgt + 0.008, rad * 0.55, 0.02, 12, rc);
-            topY = hgt + 0.028;
+          if (old && os >= 0.7) {
+            if (os < 0.85) {                                                                  // twin towers on one podium
+              const tw2 = fw * 0.38, td2 = fd * 0.64, h2 = pod + (hgt - pod) * 0.8;
+              box(sideB, 'roof', -fw * 0.22, 0, pod, tw2, hgt - pod, td2, tc, rc);
+              box(sideB, 'roof', fw * 0.22, 0, pod, tw2, h2 - pod, td2, tc, rc);
+              box('roof', 'roof', -fw * 0.22, 0, hgt, tw2 * 1.04, 0.006, td2 * 1.04, dark);
+              box('roof', 'roof', fw * 0.22, 0, h2, tw2 * 1.04, 0.006, td2 * 1.04, dark);
+              topY = hgt + 0.006;
+            } else {                                                                          // an Art Deco tower: a stepped crown, a spire
+              const sw = fw * 0.6, sd = fd * 0.6, sh = pod + (hgt - pod) * 0.84;
+              box(sideB, 'roof', 0, 0, pod, sw, sh - pod, sd, tc, rc);
+              for (let k = 0; k < 3; k++) box(sideB, 'roof', 0, 0, sh + k * 0.02, sw * (0.84 - k * 0.2), 0.02, sd * (0.84 - k * 0.2), tc, rc);
+              topY = sh + 0.06; spire(topY, 0.04 + 0.04 * tall); topY += 0.05;
+            }
+          } else if (style < 0.3 && core > 0.25) {                                            // round glass tower
+            const rad = Math.min(fw, fd) * 0.36, gt = glassTint(), needle = sfT && hsh(gx, gy, 12) < 0.5;
+            if (needle) {                                                    // a space needle (the round tower's draws: gt, the spire's)
+              const h1 = pod + (hgt - pod) * 0.42, h2 = hgt * 0.84, sw = rad * 0.26, R = rad * 1.55;
+              frustum('roof', 0, 0, pod, rad * 0.9, h1, sw * 1.15, 18, white);                          // the flared foot
+              cyl('roof', null, 0, 0, h1, sw, h2 - h1, 12, white);                                        // the slender shaft
+              strips(0, 0, h1, sw * 1.6, sw * 1.6, h2 - h1);                                             // lit lift tracks
+              frustum('glass', 0, 0, h2, sw, h2 + 0.017, R, 28, gt);                                    // the saucer: glass underneath
+              ring(0, 0, h2 + 0.017, R, 0.0032, acc);                                                   // its lit rim
+              frustum('roof', 0, 0, h2 + 0.017, R, h2 + 0.027, R * 0.62, 28, galaxyGold);              // its roof, galaxy gold
+              cyl('roof', 'roof', 0, 0, h2 + 0.027, R * 0.62, 0.001, 20, galaxyGold);
+            } else cyl('glass', 'roof', 0, 0, pod, rad, hgt - pod, 18, gt, rc);
+            if (!needle) cyl('roof', 'roof', 0, 0, hgt, rad * 1.06, 0.008, 18, metal);
+            if (!sfT) cyl('roof', 'roof', 0, 0, hgt + 0.008, rad * 0.55, 0.02, 12, rc);
+            if (sfT && !needle) {                                                       // an observation deck: a glass saucer with a lit rim, a short crown; light strips
+              cyl('glass', 'glass', 0, 0, hgt + 0.008, rad * 1.35, 0.012, 28, dmt, dmt);
+              ring(0, 0, hgt + 0.014, rad * 1.35, 0.003, acc);
+              cyl('roof', 'roof', 0, 0, hgt + 0.02, rad * 0.5, 0.012, 12, rc);
+              for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.4; box('lamp', null, Math.cos(a) * rad, Math.sin(a) * rad, pod, 0.0045, hgt - pod, 0.0045, acc); }
+            }
+            topY = needle ? hgt * 0.84 + 0.028 : sfT ? hgt + 0.032 : hgt + 0.028;             // (the spire rises from the crown / the saucer)
             spire(topY, 0.04 + r() * 0.05 * tall);
             topY += 0.05;
+          } else if (style < 0.65 && sfT) {                                                   // a sci-fi tower in a setback's place
+            const t1 = pod + (hgt - pod) * 0.55, fam = famOf(gx, gy);
+            topY = famTower(fam, { gx, gy, fw, fd, pod, hgt, tc, rc, sideB });
+            { const keep = B.roof; B.roof = []; roofStuff(t1, fw * 0.5, fd * 0.3, true); B.roof = keep; }   // (the setbacks' draws, not their boxes)
+            const sOn = r() < 0.6, sLen = sOn ? 0.03 + r() * 0.05 * tall : 0;               // (the spire's draws)
+            if (sOn && ANTENNA.has(fam)) { spire(topY, sLen); topY += 0.04; }
           } else if (style < 0.65) {                                                          // stepped setbacks
             const t1 = pod + (hgt - pod) * 0.55, t2 = pod + (hgt - pod) * 0.82;
             box(sideB, 'roof', 0, 0, pod, fw * 0.78, t1 - pod, fd * 0.78, tc, rc);
@@ -262,10 +451,15 @@ export class BoardTiles {
             roofStuff(t1, fw * 0.5, fd * 0.3, true);
             topY = hgt + 0.014;
             if (r() < 0.6) { spire(topY, 0.03 + r() * 0.05 * tall); topY += 0.04; }
+          } else if (sfT) {                                                                   // a sci-fi tower in a slab's place
+            const tw = fw * (0.58 + r() * 0.12), td = fd * (0.58 + r() * 0.12), ox = (r() - 0.5) * (fw - tw) * 0.8;   // (the slab's draws)
+            { const keep = B.roof; B.roof = []; roofStuff(pod, fw * 0.4, fd * 0.5, false); if (r() >= 0.35) roofStuff(hgt + 0.006, tw * 0.8, td * 0.8, true); B.roof = keep; }
+            topY = famTower(famOf(gx, gy), { gx, gy, fw, fd, pod, hgt, tc, rc, sideB, ox, tw, td });
           } else {                                                                              // podium + slab tower
             const tw = fw * (0.58 + r() * 0.12), td = fd * (0.58 + r() * 0.12), ox = (r() - 0.5) * (fw - tw) * 0.8;
             box(sideB, 'roof', ox, 0, pod, tw, hgt - pod, td, tc, rc);
             box('roof', 'roof', ox, 0, hgt, tw * 1.02, 0.006, td * 1.02, dark);             // parapet cap
+            if (SF) { strips(ox, 0, pod, tw, td, hgt - pod); if (hsh(gx, gy, 2) < 0.6) box('lamp', null, ox, 0, pod + (hgt - pod) * 0.62, tw * 1.03, 0.005, td * 1.03, acc); }   // edges + a lit collar
             roofStuff(pod, fw * 0.4, fd * 0.5, false);
             topY = hgt + 0.006;
             if (r() < 0.35) helipad(topY); else roofStuff(topY, tw * 0.8, td * 0.8, true);
@@ -346,14 +540,14 @@ export class BoardTiles {
       const beacon = meshAt(new THREE.SphereGeometry(0.014, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff4040 }), tallest.x ?? 0, tallest.y ?? 0, H + tallest.h * W + 0.01 * W);
       beacon.userData.blink = true; this.animated.push(beacon);
       meshAt(new THREE.SphereGeometry(0.88, 36, 14, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, Math.min(1.05, 0.85 * tall), 1),
-        new THREE.MeshPhysicalMaterial({ color: 0xd8efff, transparent: true, opacity: 0.1, roughness: 0.02, metalness: 0.0, clearcoat: 1, depthWrite: false }), 0, 0, H - 0.004);
+        new THREE.MeshStandardMaterial({ color: 0xd8efff, transparent: true, opacity: 0.1, roughness: 0.02, metalness: GLASS_METAL, depthWrite: false }), 0, 0, H - 0.004);
     };
     const special = (icon) => {
       wall(0x6b4a33);
       const tex = this.lazyTex('sp:' + icon, 409, 472, (c, w, h, [base, ic]) => {
         if (base) c.drawImage(base, 0, 0, w, h);
         if (ic) c.drawImage(ic, w / 2 - 110, h / 2 - 110, 220, 220);
-      }, ['assets/tiles/special.png', `assets/tiles/${icon}.png`]);
+      }, [asset('tiles/special.png'), asset(`tiles/${icon}.png`)]);
       top(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7 }));
     };
     // the owner's marker: a textured cube (white skin x owner colour, so the colour stays dominant) at MARK
@@ -389,7 +583,7 @@ export class BoardTiles {
   }
 
   floatIcon(g, cell, name, W) {
-    const t = this.lazyTex('ic:' + name, 152, 152, (c, w, h, [base, im]) => { if (base) c.drawImage(base, -20, -18, 192, 190); if (im) c.drawImage(im, 16, 16, 120, 120); }, ['assets/tiles/special.png', `assets/tiles/${name}.png`]);
+    const t = this.lazyTex('ic:' + name, 152, 152, (c, w, h, [base, im]) => { if (base) c.drawImage(base, -20, -18, 192, 190); if (im) c.drawImage(im, 16, 16, 120, 120); }, [asset('tiles/special.png'), asset(`tiles/${name}.png`)]);
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }));
     sp.scale.set(W * 0.7, W * 0.7, 1);
     sp.position.copy(cell.proj(0, 0, W * 1.2)).sub(cell.center);
@@ -522,7 +716,7 @@ export class BoardTiles {
     // ---- biodome glass over the visitor centre
     const { p: dp, q: dq } = this.frameAt(cell, dx, dy, H);
     const glass = new THREE.Mesh(this.ecoGlassGeo ||= new THREE.SphereGeometry(0.094, 18, 9, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.018, 0),
-      this.ecoGlass ||= new THREE.MeshPhysicalMaterial({ color: 0xd8f4ff, transparent: true, opacity: 0.28, roughness: 0.05, clearcoat: 1, depthWrite: false }));
+      this.ecoGlass ||= new THREE.MeshStandardMaterial({ color: 0xd8f4ff, transparent: true, opacity: 0.28, roughness: 0.05, metalness: GLASS_METAL, depthWrite: false }));
     glass.position.copy(dp).sub(cell.center); glass.quaternion.copy(dq); glass.scale.setScalar(W * ECO_DOME_S);
     g.add(glass);
   }
@@ -813,7 +1007,7 @@ export class BoardTiles {
   flashSpace(space, color = 0xffffff) {
     const cell = this.cells[space];
     if (!cell) return;
-    const ring = new THREE.Mesh(this.capGeo(cell, 0.12, 1.05, 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(this.capGeo(cell, 0.12, 1.05, 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));   // (one pass: a flat ring, the same picture)
     ring.renderOrder = 5;
     this.board.add(ring);
     this.tween(1100, (k) => { ring.material.opacity = 0.7 * (1 - k); }, () => { this.board.remove(ring); ring.geometry.dispose(); ring.material.dispose(); });

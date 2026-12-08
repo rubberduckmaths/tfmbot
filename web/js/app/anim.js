@@ -1,16 +1,20 @@
 // anim.js -- App's move animations: the difference between two views played out as card fly-bys,
 // floating resource and production changes, drawn / revealed card trays and asteroid strikes.
 import { t, tj, tw } from '../i18n.js';
-import { moodForCard, moodForTile } from '../audio/audio.js';
 import { CARD_RES_ICON, RES, cardEl, cardName } from '../cards/cards.js';
 import { asteroidStrike, deimosOrigin } from '../board/impact.js';
 import { $, h, esc } from '../dom.js';
 import { D, AK } from '../protocol.js';
-import { MOOD_RANK, SP } from './content.js';
-import { FAST, PCOL, PMARK_MS, REPLAY, cresName, dur, maName, pace, signed, sleep, spName } from './shared.js';
+import { SP } from './content.js';
+import { FAST, PCOL, PMARK_MS, REPLAY, cresName, dur, maName, pace, report, signed, sleep, spName } from './shared.js';
+import { asset } from '../assets.js';
+// (replay_rebuild.js S234_SINCE: before it, a play's trigger draws -- Point Luna -- came AFTER its own look-and-keep)
+const S234_ORDER_SINCE = '2026-10-11T02:23';
 
 // fly-bys (cards, moves, resources placed on cards) linger this much longer than their base timings
 const FLY_PACE = 1.35;
+// card-resource pop-ups (flyUse) run at two thirds of these times: they read as slow (owner, 10-06; a player)
+const CRES = 2 / 3;
 
 export class AppAnim {
   // Which card placed each city, so the board can dress it to match (Domed
@@ -51,21 +55,25 @@ export class AppAnim {
     const who = b.last.player;
     const botMove = step && step.who === 'bot';
     let wait = 0;
-    // generation change
-    if (b.gen !== a.gen) {
-      this.audio.coin();
-      if (!this.uiFx.genBanner(b.gen)) this.toast(t('gen.banner', { n: b.gen }));
-      this.flashResources(a, b, true);
-      this.uiFx.pour(a, b);                           // production pours into the stocks
-      wait = Math.max(wait, 900);
-    }
     // fly-bys queue (queueFly) and never hold the game up; the first one to start floats the move's cost
     const flights = [];
-    let spent = false;
-    const costFirst = () => { if (!spent) { spent = true; if (b.gen === a.gen && b.moves !== a.moves) this.floatSpent(a, b); } };
+    let spent = false, started;
+    const start = new Promise((r) => { started = r; });          // the move's first fly-by starts (present: its log line then)
+    const costFirst = () => { if (!spent) { spent = true; started(); if (b.gen === a.gen && b.moves !== a.moves) this.floatSpent(a, b); } };
     const fly = (fn) => flights.push(this.queueFly(fn, costFirst));
-    // cards entering tableaus (and the music follows what was played)
-    let mood = null;
+    // resources spent from cards to pay for this move (microbes, floaters...): their card pops up FIRST and the tokens
+    // leave it, and only then does what they paid for appear -- the other way round reads backwards (user)
+    const paidFrom = new Set((b.last?.act?.pay?.crp || []).filter((c) => c.n > 0).map((c) => c.card)), shownFirst = new Set();
+    let payFirst = null;
+    if (paidFrom.size && who >= 0 && b.gen === a.gen && b.moves !== a.moves && b.stage === 2) {
+      const pb = b.players[who], pa = a.players[who];
+      for (const id of paidFrom) {
+        const now = pb.cres?.[id] ?? 0, d = now - (pa.cres?.[id] ?? 0);
+        if (d) { shownFirst.add(id); fly(() => this.flyUse(id, who, { now, d })); }
+      }
+      if (flights.length) payFirst = Promise.all(flights.slice());
+    }
+    // cards entering tableaus
     for (const pb of b.players) {
       const pa = a.players[pb.id];
       const newCards = [...pb.played.filter((c) => !pa.played.includes(c)), ...pb.events.filter((c) => !pa.events.includes(c)), ...pb.preludes.filter((c) => !pa.preludes.includes(c))];
@@ -73,13 +81,10 @@ export class AppAnim {
       // the corporation is also in the played list: animate each card once
       const uniq = [...new Set(newCards)].filter((c) => c !== pa.corp);
       newCards.length = 0; newCards.push(...uniq);
-      for (const c of newCards) {
-        const cd = this.db.get(c);
-        let md = moodForCard(cd);
-        if (md === 'impact' && !(cd.type === 3 && cd.cost > 20)) md = null;      // only the big events (Deimos Down, Giant Ice Asteroid...)
-        if (md && MOOD_RANK[md] > MOOD_RANK[mood ?? 'none']) mood = md;
-      }
-      if (pb.id === b.human && REPLAY == null) { if (newCards.length) { this.audio.card(); this.uiFx.handToBoard(newCards, pb.id, this.db, PCOL[pb.id]); } continue; }   // you know what you played: it just flies from your hand to your board (a replay shows both players' cards large)
+      if (pb.id === b.human && REPLAY == null) {
+        if (newCards.length) { const go = () => { this.audio.card(); this.uiFx.handToBoard(newCards, pb.id, this.db, PCOL[pb.id]); }; if (payFirst) payFirst.then(go); else go(); }
+        continue;
+      }   // you know what you played: it just flies from your hand to your board (a replay shows both players' cards large)
       for (const c of newCards) fly(() => this.flyCard(c, pb.id));
     }
     // the bot's moves that bring no card into a tableau get a fly-by of their own (a replay: both players'); your own
@@ -96,16 +101,16 @@ export class AppAnim {
         fly(() => this.flyUse(ac.card, who, { used: true, now, d }));
       }
       else if (ac.k === AK.PLAY && ac.free && ac.card === b.players[who].corp)   // (Inventrix's first action: a draw, no card into the tableau)
-        fly(() => this.flyMove(who, 'assets/res/card.png', this.db.lname(ac.card), t('log.faDraw', { who: esc(nm), card: esc(this.db.lname(ac.card)) })));
+        fly(() => this.flyMove(who, asset('res/card.png'), this.db.lname(ac.card), t('log.faDraw', { who: esc(nm), card: esc(this.db.lname(ac.card)) })));
       else if (ac.k === AK.SP) {
-        const icon = ['assets/res/card.png', 'assets/res/power.png', 'assets/temperature.png', 'assets/tiles/ocean.png', 'assets/tiles/greenery.png', 'assets/tiles/city.png'][ac.sp] || 'assets/tiles/special.png';
+        const icon = [asset('res/card.png'), asset('res/power.png'), asset('temperature.png'), asset('tiles/ocean.png'), asset('tiles/greenery.png'), asset('tiles/city.png')][ac.sp] || asset('tiles/special.png');
         const corp = b.players[who].corp, firstCity = ac.free && corp >= 0;   // (Tharsis Republic's free first city)
         if (firstCity) fly(() => this.flyMove(who, icon, this.db.lname(corp), t('log.firstCity', { who: esc(nm), card: esc(this.db.lname(corp)), extra: '' })));
         else fly(() => this.flyMove(who, icon, spName(ac.sp), esc(ac.sp === 0 ? t('toast.botSell', { who: nm, sp: spName(0), n: ac.disc.length }) : t('toast.botSp', { who: nm, sp: spName(ac.sp) }))));
         this.audio.coin();
       }
-      else if (ac.k === AK.PLANTS) fly(() => this.flyMove(who, 'assets/tiles/greenery.png', bare('act.plants'), esc(t('toast.botPlants', { who: nm }))));
-      else if (ac.k === AK.HEAT) fly(() => this.flyMove(who, 'assets/temperature.png', bare('act.heat'), esc(t('toast.botHeat', { who: nm }))));
+      else if (ac.k === AK.PLANTS) fly(() => this.flyMove(who, asset('tiles/greenery.png'), bare('act.plants'), esc(t('toast.botPlants', { who: nm }))));
+      else if (ac.k === AK.HEAT) fly(() => this.flyMove(who, asset('temperature.png'), bare('act.heat'), esc(t('toast.botHeat', { who: nm }))));
       else if (ac.k === AK.PASS) fly(() => this.flyMove(who, '', bare('act.passGenShort'), esc(t('toast.botPassed', { who: nm }))));
     }
     // resources put on (or taken off) a card without a card of their own on screen -- the one possible target
@@ -116,7 +121,7 @@ export class AppAnim {
         const pa = a.players[pb.id];
         const fresh = new Set([...pb.played.filter((c) => !pa.played.includes(c)), ...pb.events.filter((c) => !pa.events.includes(c))]);
         const ids = [...new Set([...Object.keys(pb.cres || {}), ...Object.keys(pa.cres || {})])].map(Number)
-          .filter((id) => !fresh.has(id) && (pb.cres?.[id] ?? 0) !== (pa.cres?.[id] ?? 0) && !(pb.id === who && id === usedId));   // (the card used: its own pop-up shows it)
+          .filter((id) => !fresh.has(id) && (pb.cres?.[id] ?? 0) !== (pa.cres?.[id] ?? 0) && !(pb.id === who && (id === usedId || shownFirst.has(id))));   // (the card used: its own pop-up shows it)
         for (const id of ids.slice(0, 3)) {
           const now = pb.cres?.[id] ?? 0;
           fly(() => this.flyUse(id, pb.id, { now, d: now - (pa.cres?.[id] ?? 0) }));
@@ -185,17 +190,13 @@ export class AppAnim {
         wait = Math.max(wait, 900);
       }
     }
-    // small moments: rocket launches, power arcs, planet-wide terraforming pulses (events_fx.js)
+    // small moments: rocket launches, planet-wide terraforming pulses (events_fx.js)
     if (!pace.skip) this.eventsFx?.onDiff(a, b, { hitCards, db: this.db });
     // tiles
     const placed = this.board.syncTiles(b.tiles, true);
     // 2. tiles land, 3. then what they gave rises from them, 4. then production
     if (placed.length) this.floatBonuses(placed, b, a);
     const prodDelay = placed.length ? 1900 : 300;
-    if (!mood && placed.length) mood = moodForTile(b.tiles.find(([s]) => s === placed[0])?.[1]);
-    // the music changes rarely: a big event always, anything else at most every ~5 min
-    const nowS = performance.now() / 1000;
-    if (mood && b.stage === 2 && (mood === 'impact' || nowS - (this.lastMoodAt || -1e9) > 300)) { this.audio.mood(mood); this.lastMoodAt = nowS; }
     if (placed.length) {
       const water = b.tiles.some(([s, t]) => t === 0 && placed.includes(s)), nuke = b.tiles.some(([s, t]) => t === 12 && placed.includes(s));   // (12: a Nuclear Zone -- its test shot booms, board/tiles/anim_jobs.js blastFx)
       water ? this.audio.water() : nuke ? this.audio.boom?.() : this.audio.place();
@@ -221,14 +222,27 @@ export class AppAnim {
     b.aw.forEach((w, i) => { if (w.funder >= 0 && a.aw[i].funder < 0 && fliesFor(w.funder)) { fly(() => this.flyMove(w.funder, '🏅', maName(w.name), tw('toast.funded', { who: this.pname(w.funder), aw: maName(w.name) }, this.isYou(w.funder, b)))); this.audio.coin(); } });
     b.ms.forEach((m, i) => { if (m.owner >= 0 && a.ms[i].owner < 0 && !fliesFor(m.owner)) { this.toast(tw('toast.claimed', { who: this.pname(m.owner), ms: maName(m.name) }, this.isYou(m.owner, b)), PCOL[m.owner]); this.audio.fanfare(); wait = Math.max(wait, 1200); } });
     b.aw.forEach((w, i) => { if (w.funder >= 0 && a.aw[i].funder < 0 && !fliesFor(w.funder)) { this.toast(tw('toast.funded', { who: this.pname(w.funder), aw: maName(w.name) }, this.isYou(w.funder, b)), PCOL[w.funder]); this.audio.coin(); wait = Math.max(wait, 1000); } });
+    // generation change: the production phase plays out AFTER the move that ended the generation (TFMBot's pass, its
+    // fly-by) has landed -- in order (owner); the tutorial explains it first, the game held (tutorial.js genHold)
+    if (b.gen !== a.gen) {
+      if (flights.length) await Promise.all(flights);
+      if (this.tut) await this.tut.genHold(a, b);
+      this.audio.coin();
+      if (!this.uiFx.genBanner(b.gen)) this.toast(t('gen.banner', { n: b.gen }));
+      this.flashResources(a, b, true);
+      this.uiFx.pour(a, b);                           // production pours into the stocks
+      wait = Math.max(wait, 900);
+    }
     // what the move did to the stocks and production shows as its fly-by lands (with the counters: present), not before
-    const landed = (fn) => (flights.length ? Promise.all(flights).then(fn) : fn());
+    // (a replay seek or seat switch meanwhile -- its cleanup bumps board.fxGen -- drops what was waiting to land)
+    const fx = this.board.fxGen;
+    const landed = (fn) => (flights.length ? Promise.all(flights).then(() => { if (fx === this.board.fxGen) fn(); }) : fn());
     if (b.gen === a.gen) landed(() => this.flashResources(a, b, false));
     if (b.gen === a.gen && b.moves !== a.moves) landed(() => this.floatProd(a, b, flights.length ? 0 : prodDelay));
     if (REPLAY == null && b.pending.player === b.human && b.pending.kind === D.ACTION && a.pending.player !== b.human) { this.audio.turn(); this.toast(t('turn.yours'), PCOL[b.human]); }
     if (botMove) wait = Math.max(wait, 550);
     if (wait) await sleep(wait);
-    return { land: flights.length ? Promise.all(flights) : null };   // (wrapped: an async function returning the promise would wait for it) -- present: the counters change as the fly-bys land
+    return { land: flights.length ? Promise.all(flights) : null, start: flights.length ? start : null };   // (wrapped: an async function returning the promise would wait for it) -- present: the counters change as the fly-bys land
   }
 
   flashResources(a, b, gen) {
@@ -263,7 +277,7 @@ export class AppAnim {
         const d = x - pa.res[r];
         if (d >= 0 || !cellsEls[r]) return;
         const rc = cellsEls[r].getBoundingClientRect();
-        const el = h('div', 'floatres spent', `<span>−${-d}</span><img src="assets/res/${RES[r]}.png" alt="">`);
+        const el = h('div', 'floatres spent', `<span>−${-d}</span><img src="${asset(`res/${RES[r]}.png`)}" alt="">`);
         el.style.left = `${rc.left + rc.width / 2}px`; el.style.top = `${rc.top + rc.height / 2 - 12}px`;
         $('#flyer').appendChild(el);
         el.animate([
@@ -294,7 +308,7 @@ export class AppAnim {
         this.prodMarks[key] = { d: (old && now - old.t < PMARK_MS ? old.d : 0) + d, t: now + dur(base) };
         setTimeout(() => this.renderPlayers(), dur(base + 200));
         const rc = cellsEls[r].getBoundingClientRect();
-        const el = h('div', 'floatres prodchg' + (d < 0 ? ' neg' : ''), `<span>${d > 0 ? '+' : '−'}${Math.abs(d)}</span><span class="pfr"><img src="assets/res/${RES[r]}.png" alt=""></span>`);
+        const el = h('div', 'floatres prodchg' + (d < 0 ? ' neg' : ''), `<span>${d > 0 ? '+' : '−'}${Math.abs(d)}</span><span class="pfr"><img src="${asset(`res/${RES[r]}.png`)}" alt=""></span>`);
         el.style.left = `${rc.left + rc.width / 2}px`; el.style.top = `${rc.top + rc.height / 2 + 4}px`;
         $('#flyer').appendChild(el);
         el.animate([
@@ -308,11 +322,14 @@ export class AppAnim {
 
   // placement bonuses rise from the tile: the hex's printed bonuses and +2 M€
   // per adjacent ocean (the engine's rule), as little icons that float up and fade.
-  // Tiles of one move land one at a time (the move's hex, its extra hexes, then a bonus ocean): each counts the
-  // oceans already there -- of two new neighbouring oceans only the second gets the +2
+  // Tiles of one move land one at a time, in the engine's order: the 0 °C bonus ocean of a temperature raise first
+  // (as in the rules app: the raise's ocean goes before the card's own tile), then the move's hex and its extra
+  // hexes. Each counts the oceans already there -- of two new neighbouring oceans only the second gets the +2, and
+  // a Nuclear Zone next to its own bonus ocean shows that ocean's +2 too (a player: it showed +2 of a real +4)
   floatBonuses(spaces, v, prev) {
     const ICON = { 0: 'steel', 1: 'titanium', 2: 'plant', 3: 'card', 4: 'heat', 5: 'power' };
-    const act = v.last?.act || {}, seq = [act.space, ...(act.xs || []), act.bocean].filter((s) => s != null && spaces.includes(s));
+    const act = v.last?.act || {};
+    const seq = this.placeOrder(act).filter((s) => spaces.includes(s));   // (the engine's order: log.js placeOrder -- the 0 °C ocean before a card's tile, the pole hex's after)
     spaces = [...seq, ...spaces.filter((s) => !seq.includes(s))];
     const isOcean = (n) => v.tiles.some(([s2, t]) => s2 === n && t === 0);
     const before = new Set((prev?.tiles || []).filter(([, t]) => t === 0).map(([s2]) => s2));
@@ -329,7 +346,7 @@ export class AppAnim {
       const p = this.board.screenOf(sp);
       if (!p) return;
       items.forEach(([icon, n], i) => {
-        const el = h('div', 'floatres', `<span>+${n}</span><img src="assets/res/${icon}.png" alt="">`);
+        const el = h('div', 'floatres', `<span>+${n}</span><img src="${asset(`res/${icon}.png`)}" alt="">`);
         el.style.left = `${p.x + (i - (items.length - 1) / 2) * 46}px`; el.style.top = `${p.y}px`;
         $('#flyer').appendChild(el);
         el.animate([
@@ -376,7 +393,72 @@ export class AppAnim {
   // Drawn / revealed cards: deal from the deck into a tray, mark each one's
   // fate, then send it to its hand or the discard pile. Private draws show
   // their faces only to their owner.
+  // A public reveal's tray must stay until dismissed. A player sees it flicker out on a phone and it doesn't happen
+  // here: report it from the device -- removed without Dismiss, or hidden / covered for 2 s while no tile is being placed
+  watchTray(tray, src) {
+    const info = (why, extra) => report('tray-' + why, `public reveal tray (${src}) ${why}`, { src, moves: this.view?.moves, pkind: this.view?.pending?.kind,   // (pkind: 'kind' is the report's own)
+     
+      cls: document.body.className, vw: innerWidth, vh: innerHeight, ua: navigator.userAgent, ...extra });
+    let bad = 0, sent = false;
+    const iv = setInterval(() => {
+      if (!tray.isConnected) {
+        clearInterval(iv);
+        if (!tray.dataset.out && !sent) info('gone');
+        else if (!['dismiss', 'replaced', 'gameover'].includes(tray.dataset.why) && !sent) info('closed', { why: tray.dataset.why || '?' });   // (the game-over screen closes it: expected)
+        return;
+      }
+      if (sent || tray.dataset.out) return;
+      const placing = document.body.classList.contains('b2-placing') || document.body.classList.contains('placing');
+      const cs = getComputedStyle(tray), r = tray.getBoundingClientRect();
+      const top = r.width ? document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(40, r.height / 2)) : null;
+      const covered = top && !tray.contains(top) && !top.closest?.('#modal');
+      const hidden = cs.visibility === 'hidden' || +cs.opacity < 0.3 || cs.display === 'none' || !r.width;
+      bad = !placing && (hidden || covered) ? bad + 1 : 0;
+      if (bad >= 4) { sent = true; info(hidden ? 'hidden' : 'covered', { by: covered ? String(top.id || top.className || top.tagName).slice(0, 60) : '', vis: cs.visibility, op: cs.opacity }); }
+    }, 500);
+  }
+  // [owner 10-15] a card back from a player's board to the discard pile (Mars University's discard from TFMBot's hand)
+  async flyDiscard(pid) {
+    const deck = $('.deck')?.getBoundingClientRect() || { left: 40, top: 20, width: 20, height: 20 };
+    const pr = $(`.pb[data-p="${pid}"]`)?.getBoundingClientRect() || { left: 60, top: innerHeight / 2, width: 0, height: 0 };
+    const x0 = pr.left + pr.width / 2, y0 = pr.top + pr.height / 2, x1 = deck.left + deck.width, y1 = deck.top;
+    const el = h('div', 'card back flyback', '<div class="bk">TFM</div>');
+    el.style.left = `${x0}px`; el.style.top = `${y0}px`;
+    $('#flyer').appendChild(el);
+    this.audio.deal(1);
+    el.animate([
+      { transform: 'translate(0,0) scale(.3) rotate(0deg)', opacity: 0 },
+      { transform: `translate(${(x1 - x0) * 0.4}px, ${(y1 - y0) * 0.5 - 30}px) scale(.6) rotate(6deg)`, opacity: 1, offset: 0.4 },
+      { transform: `translate(${x1 - x0}px, ${y1 - y0}px) scale(.3) rotate(-4deg)`, opacity: 0 },
+    ], { duration: dur(900), easing: 'ease-in-out', fill: 'forwards' }).finished.then(() => el.remove());
+    await sleep(900);
+  }
+  // [owner 10-15] TFMBot's play set off its own Olympus Conference / Mars University (the engine chose for it: v.eng): one
+  // after another, in the order they resolve -- the card's own draw, Olympus Conference's draw, then Mars University's
+  // discard from the hand (a card back to the discard pile) and its draw -- not one tray of everything. True if it showed
+  async showEngReveal(v) {
+    const R = v.reveal, me = v.human;
+    const eng = !R.pub && !R.stage && R.player !== me && v.last?.player === R.player ? (v.eng || []).filter((e) => e[1] > 0) : [];
+    if (!eng.length) return false;
+    const engN = eng.reduce((s, e) => s + e[1], 0), fresh = eng.reduce((s, e) => s + (e[3] || 0), 0);
+    const kept = R.cards.filter(([, d]) => d >= 0), disc = R.cards.filter(([, d]) => d < 0);
+    // the play's own draws (a card Mars University later discarded among them, as drawn) and its look's discards; the
+    // faces are TFMBot's secret (backs), so only the counts matter
+    const ownKept = Math.max(0, kept.length - engN + fresh), id0 = R.cards[0][0];
+    const own = [...Array(ownKept)].map(() => [id0, R.player]).concat(disc.slice(fresh));
+    if (own.length) await this.showReveal({ ...v, reveal: { ...R, cards: own, trig: R.trig, stage: 1 } });
+    const who = this.pname(R.player), mu = (c) => this.db.name(c) === 'Mars University';
+    for (const [c, used] of [...eng].sort((a, b) => (mu(a[0]) ? 1 : 0) - (mu(b[0]) ? 1 : 0))) {
+      for (let k = 0; k < used; k++) {
+        if (mu(c)) await this.flyDiscard(R.player);
+        const title = mu(c) ? t('reveal.muSwap', { card: esc(this.db.lname(c)), who: esc(who) }) : null;
+        await this.showReveal({ ...v, reveal: { ...R, cards: [[id0, R.player]], trig: [[c, 1]], stage: 1, ...(title ? { title } : {}) } });
+      }
+    }
+    return true;
+  }
   async showReveal(v) {
+    if (await this.showEngReveal(v)) return;
     const R = v.reveal, me = v.human, sc = R.src >= 0 ? R.src : v.last.card, src = sc >= 0 ? this.db.lname(sc) : '';
     const visible = (dest) => R.pub || dest === me || R.player === me;   // you saw your own look-and-discard cards
     const cards = R.cards;
@@ -396,6 +478,17 @@ export class AppAnim {
     let split = '';
     if (look && cards.length > +look[1]) {
       const extra = cards.length - +look[1];
+      // two trays, one after the other, in the order they resolved: the trigger's draw ("Point Luna: TFMBot drew 1 card"),
+      // then the look and keep ("Business Contacts: looked at 4, kept 2") -- one tray of all five read as "3 of 4" (owner 10-16)
+      if (!R.stage) {
+        const st = REPLAY == null ? '' : (this.replay?.r?.game?.started || this.replay?.r?.created || '');
+        const trigFirst = !st || st >= S234_ORDER_SINCE;
+        const tc = trigFirst ? cards.slice(0, extra) : cards.slice(cards.length - extra), lc = trigFirst ? cards.slice(extra) : cards.slice(0, cards.length - extra);
+        const lookTitle = tw('reveal.withSplit', { who: esc(who), split: t('reveal.lookKeep', { src: esc(src), look: look[1], keep: look[2] }) }, R.player === me);
+        await this.showReveal({ ...v, reveal: { ...R, cards: tc, stage: 2 } });
+        await this.showReveal({ ...v, reveal: { ...R, cards: lc, trig: [], stage: 2, title: lookTitle, noSrc: 1 } });
+        return;
+      }
       const trig = this.view.players[R.player]?.played.map((c) => this.db.get(c)).find((c) => /when you play .*draw a card|draw a card.*when you play/i.test(`${c.description || ''} ${(c.effects || []).join(' ')}`));
       split = t('reveal.split', { src: esc(src), look: look[1], keep: look[2], trig: trgN ? trgName : trig ? esc(cardName(trig)) : t('reveal.anotherEffect'), extra });
     }
@@ -404,7 +497,12 @@ export class AppAnim {
       : R.player === me ? t('reveal.youDrew', { n: nKept }) + (nDisc ? t('reveal.youDiscarded', { n: nDisc }) : '')
       : t('reveal.drew', { who: esc(who), n: nKept }) + (nDisc ? t('reveal.andDiscarded', { n: nDisc }) : '');
     if (trgN && !split && !looked && !R.pub) title = trgN >= nKept ? t('reveal.from', { src: trgName, what: title }) : `${title} · ${t('reveal.from', { src: trgName, what: '+' + trgN })}`;
-    const srcNote = src && !R.pub && !(trg.length === 1 && trg[0][0] === sc);   // (not "Point Luna: … · Point Luna")
+    if (R.title) title = R.title;                 // (showEngReveal's Mars University step)
+    const srcNote = src && !R.pub && !R.noSrc && !(trg.length === 1 && trg[0][0] === sc);   // (not "Point Luna: … · Point Luna")
+    // your drawn cards stay hidden in the hand (already drawn there: renderAll runs first) until each one has flown
+    // in from this tray (owner); renderHand keeps them hidden while they are in handArriving
+    const mine = cards.filter(([, d]) => d === me).map(([id]) => id);
+    if (mine.length) { this.handArriving ||= new Set(); for (const id of mine) { this.handArriving.add(id); $(`#hand .card[data-id="${id}"]`)?.classList.add('arriving'); } }
     const tray = h('div', 'rvtray');
     // the same size as a hovered card in your hand (it scales with the screen);
     // a long dig (Acquired Space Agency...) steps down so it still fits
@@ -419,7 +517,7 @@ export class AppAnim {
     this.audio.deal(Math.min(6, cards.length));
     for (const [id, dest] of cards) {
       const slot = h('div', 'rvs');
-      const el = visible(dest) ? cardEl(this.db.get(id)) : h('div', 'card back', '<div class="bk">TFM</div>');
+      const el = id >= 0 && visible(dest) ? cardEl(this.db.get(id)) : h('div', 'card back', '<div class="bk">TFM</div>');   // (-1: a private draw inside a public reveal)
       el.classList.add('rvc');
       slot.appendChild(el);
       const tag = h('div', 'rvtag ' + (dest >= 0 ? 'kept' : 'disc'), dest >= 0 ? `→ ${esc(this.pname(dest))}` : t('reveal.discarded'));
@@ -439,43 +537,78 @@ export class AppAnim {
       const r = slot.getBoundingClientRect();
       slot.style.transform = `translate(${deck.left - r.left}px, ${deck.top - r.top}px) scale(.2)`;
       slot.style.opacity = '0';
-      slot.style.transitionDelay = `${dur(Math.min(i * 45, 900))}ms`;
+      slot.style.transitionDelay = `${dur(Math.min(i * 65, 1100))}ms`;   // (a little slower than before: owner)
     }
     await sleep(30);
     tray.classList.add('in');
     for (const [slot] of els) { slot.style.transform = ''; slot.style.opacity = '1'; }
-    await sleep(Math.min(els.length * 45, 900) + 500);
+    await sleep(Math.min(els.length * 65, 1100) + 600);
     for (const [slot, , dest] of els) slot.classList.add(dest >= 0 ? 'is-kept' : 'is-disc');
     // out: kept cards to their owner, discards to the pile
     const out = async () => {
       if (tray.dataset.out) return;
       tray.dataset.out = '1';
       if (this.stickyTray === tray) this.stickyTray = null;
-    const target = (dest) => {
-      if (dest === me) return { x: innerWidth / 2, y: innerHeight - 40 };
+    const target = (dest, id) => {
+      // your card: into its own slot in the hand, at the hand card's size (owner); one scrolled out of view or not
+      // drawn yet: the bottom middle, as before
+      if (dest === me) {
+        const hr = $(`#hand .card[data-id="${id}"]`)?.getBoundingClientRect();
+        if (hr && hr.width && hr.right > 0 && hr.left < innerWidth) return { x: hr.left + hr.width / 2, y: hr.top + hr.height / 2, w: hr.width };
+        return { x: innerWidth / 2, y: innerHeight - 40 };
+      }
       if (dest >= 0) { const pr = $(`.pb[data-p="${dest}"]`)?.getBoundingClientRect(); return pr ? { x: pr.left + pr.width / 2, y: pr.top + pr.height / 2 } : { x: 100, y: 200 }; }
       return { x: deck.left + deck.width, y: deck.top };
     };
-    for (const [i, [slot, , dest]] of els.entries()) {
-      const r = slot.getBoundingClientRect(), t = target(dest);
-      slot.style.transitionDelay = `${dur(Math.min(i * 25, 500))}ms`;
-      slot.style.transform = `translate(${t.x - r.left - r.width / 2}px, ${t.y - r.top - r.height / 2}px) scale(.25)`;
-      slot.style.opacity = '0';
+    const landed = [];
+    for (const [i, [slot, el, dest]] of els.entries()) {
+      const r = slot.getBoundingClientRect(), id = +el.dataset.id, t = target(dest, id);
+      if (t.w) {
+        // a little slower, one after another, landing at the hand card's own size and staying visible all the way
+        const cr = el.getBoundingClientRect();
+        slot.style.transition = `transform ${dur(800)}ms cubic-bezier(.3,.75,.25,1)`;
+        slot.style.transitionDelay = `${dur(Math.min(i * 110, 900))}ms`;
+        slot.style.transform = `translate(${t.x - (cr.left + cr.width / 2)}px, ${t.y - (cr.top + cr.height / 2)}px) scale(${(t.w / cr.width).toFixed(3)})`;
+        slot.querySelector('.rvtag')?.style.setProperty('opacity', '0');
+        landed.push([id, Math.min(i * 110, 900) + 800]);
+      } else {
+        slot.style.transitionDelay = `${dur(Math.min(i * 25, 500))}ms`;
+        slot.style.transform = `translate(${t.x - r.left - r.width / 2}px, ${t.y - r.top - r.height / 2}px) scale(.25)`;
+        slot.style.opacity = '0';
+      }
     }
+    // each hand card shows the moment its flight lands (and any of yours that had nowhere to fly to, at the end)
+    for (const [id, ms] of landed) sleep(ms).then(() => { this.handArriving?.delete(id); $(`#hand .card[data-id="${id}"]`)?.classList.remove('arriving'); const s = els.find(([, e]) => +e.dataset.id === id)?.[0]; if (s) s.style.opacity = '0'; });
     tray.classList.remove('in');
-    await sleep(Math.min(els.length * 25, 500) + 650);
+    await sleep(Math.max(Math.min(els.length * 25, 500) + 650, ...landed.map(([, ms]) => ms + 60)));
+    for (const id of mine) { this.handArriving?.delete(id); $(`#hand .card[data-id="${id}"]`)?.classList.remove('arriving'); }
     tray.remove();
+    const then = tray.__then; tray.__then = null; then?.();      // (the player's decision that waited for the dismiss)
     };
-    // a PUBLIC reveal (Experimental Forest, Acquired Space Agency, Search For
-    // Life...) stays up to be studied until dismissed; the game goes on behind it
-    if (R.pub) {
-      if (this.stickyTray) this.stickyTray.__out?.();
+    // a PUBLIC reveal of several cards (Experimental Forest, Acquired Space Agency...) stays up to be studied until
+    // dismissed; the game goes on behind it. One card (Search For Life) is easy to see: it shows and goes, like a
+    // draw (user)
+    if (R.pub && cards.length > 1) {
+      if (this.stickyTray) { this.stickyTray.dataset.why = 'replaced'; this.stickyTray.__out?.(); }
       tray.__out = out;
       this.stickyTray = tray;
       tray.classList.add('sticky');
       const btn = h('button', 'primary rvdismiss', t('btn.dismiss'));
-      btn.onclick = (e) => { e.stopPropagation(); out(); };
+      btn.onclick = (e) => { e.stopPropagation(); tray.dataset.why = 'dismiss'; out(); };
       tray.appendChild(btn);
+      // a tap anywhere outside it dismisses it too -- and only that: the tap doesn't also act on what is underneath
+      // (it stays up until the player is done reading: user)
+      const outside = (e) => {
+        if (!tray.isConnected || tray.dataset.out) { document.removeEventListener('pointerdown', outside, true); return; }
+        if (tray.contains(e.target)) return;
+        e.preventDefault(); e.stopPropagation();
+        document.removeEventListener('pointerdown', outside, true);
+        const swallow = (ev) => { ev.preventDefault(); ev.stopPropagation(); };   // (the click that follows this press)
+        document.addEventListener('click', swallow, { capture: true, once: true }); setTimeout(() => document.removeEventListener('click', swallow, true), 600);
+        tray.dataset.why = 'dismiss'; out();
+      };
+      setTimeout(() => document.addEventListener('pointerdown', outside, true), 400);   // (not the tap that played the card)
+      this.watchTray(tray, src);
       return;
     }
     await sleep(Math.min(2600, 1100 + cards.length * 70));
@@ -513,14 +646,17 @@ export class AppAnim {
     const W = card.type === 0 ? 300 : 250, H = 348, s = Math.min(0.8, (innerHeight - 70) / H);
     const el = cardEl(card, { big: true, used, resCount: icon ? n : null });
     el.classList.add('inuse', 'glowfly');
+    el.style.setProperty('--as', String(pace.anim * CRES));   // (app.css #flyer transitions: a third shorter)
     if (used) el.classList.add('actused');
     el.style.setProperty('--pc', PCOL[pid]);
     const pile = h('div', 'restoks');
     el.appendChild(pile);
     const cnt = el.querySelector('.resn');
-    const show = () => {                              // the tokens on the card (up to 8), and the count
-      pile.innerHTML = `<img src="assets/res/${icon}.png" alt="">`.repeat(Math.min(n, 8)) + (n > 8 ? `<b>+${n - 8}</b>` : '');
-      if (cnt) cnt.innerHTML = `<img src="assets/res/${icon}.png" alt="">${n}`;
+    // what the card holds: ONE pile (a few tokens stacked, the same at 3 or 300) and its count -- resource counts can
+    // run high (a long game's animals / microbes), so no token per unit that would overflow the card (user)
+    const show = () => {
+      pile.innerHTML = n > 0 ? `<span class="rpile">${`<img src="${asset(`res/${icon}.png`)}" alt="">`.repeat(Math.min(n, 3))}</span><b>×${n}</b>` : '';
+      if (cnt) cnt.innerHTML = `<img src="${asset(`res/${icon}.png`)}" alt="">${n}`;
     };
     if (icon) show();
     // beside the board: to its right on a wide screen (the boards are in a column at the left), below it on a phone
@@ -533,7 +669,7 @@ export class AppAnim {
     const label = h('div', 'who', used ? tw('fly.used', { who: esc(this.pname(pid)) }, this.isYou(pid)) : '');
     if (!used) label.innerHTML = `${esc(this.pname(pid))} ${t('fx.cres', { d: signed(d), res: cresName(icon === 'wild' ? 'resource' : icon, Math.abs(d)), card: esc(this.db.lname(cardId)), now, n: Math.abs(d) })}`;
     label.style.color = PCOL[pid];
-    label.style.whiteSpace = 'nowrap'; label.style.opacity = '0'; label.style.transition = `opacity ${dur(300)}ms`;
+    label.style.whiteSpace = 'nowrap'; label.style.opacity = '0'; label.style.transition = `opacity ${dur(300 * CRES)}ms`;
     label.style.top = `${y - 40}px`; label.style.left = '0'; label.style.maxWidth = `${innerWidth - 2 * pad}px`;
     const fl = $('#flyer');
     this.audio.card();
@@ -545,16 +681,16 @@ export class AppAnim {
     await sleep(20);
     el.style.opacity = '1'; label.style.opacity = '1';
     el.style.transform = at(x, y, s);
-    await sleep(750 * FLY_PACE);
+    await sleep(750 * FLY_PACE * CRES);
     // a token per unit (at most 5): from the board onto the card, or off the card and away
     if (icon && d && !reduced) {
-      const k = Math.min(Math.abs(d), 5), gone = d < 0, step = dur(260);
-      const slot = (i) => { const r = pile.getBoundingClientRect(); return { x: r.left + (Math.min(i, 7) + 0.5) * 24 * s, y: r.top + r.height / 2 }; };
+      const k = Math.min(Math.abs(d), 5), gone = d < 0, step = dur(260 * CRES);
+      const slot = () => { const r = (pile.querySelector('.rpile') || pile).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };   // (the pile: every token lands on / leaves it)
       const home = { x: pr.left + pr.width / 2, y: pr.top + pr.height / 2 };
       const away = { x: home.x < x ? x + cw + 90 : x + cw / 2, y: home.x < x ? y + ch / 2 : y + ch + 90 };
       const flights = [];
       for (let i = 0; i < k; i++) {
-        const tok = h('img', 'restokfly'); tok.src = `assets/res/${icon}.png`;
+        const tok = h('img', 'restokfly'); tok.src = asset(`res/${icon}.png`); tok.style.setProperty('--as', String(pace.anim * CRES));
         const from = gone ? slot(n - 1) : home, to = gone ? away : slot(n);
         const m = (p, sc) => `translate(${p.x - 16}px, ${p.y - 16}px) scale(${sc})`;
         tok.style.transform = m(from, gone ? 1 : 0.6);
@@ -563,22 +699,22 @@ export class AppAnim {
         await sleep(20);
         tok.style.transform = m(to, gone ? 0.5 : 1);
         if (gone) tok.style.opacity = '0'; else tok.style.opacity = '1';
-        flights.push(sleep(700).then(() => { tok.remove(); if (!gone) { n++; show(); cnt?.classList.remove('tick'); void cnt?.offsetWidth; cnt?.classList.add('tick'); } }));
+        flights.push(sleep(700 * CRES).then(() => { tok.remove(); if (!gone) { n++; show(); cnt?.classList.remove('tick'); void cnt?.offsetWidth; cnt?.classList.add('tick'); } }));
         await sleep(step);
       }
       await Promise.all(flights);
       n = now; show();                                // (more than 5: the rest at once)
     } else if (icon) { n = now; show(); }
-    await sleep(700 * FLY_PACE);
+    await sleep(700 * FLY_PACE * CRES);
     label.style.opacity = '0'; el.style.opacity = '0';
     el.style.transform = at(x, y + 20, s * 0.9);
-    await sleep(600);
+    await sleep(600 * CRES);
     el.remove(); label.remove();
     this.uiFx.settle(pid);
   }
   // a move that brings no card (a standard project, plants into greenery, a milestone...): a small card of its own, briefly
   flyMove(pid, icon, title, label) {
-    const art = !icon ? '' : icon.startsWith('assets/') ? `<img src="${icon}" alt="">` : `<span class="mi">${icon}</span>`;
+    const art = !icon ? '' : /^(assets|v)\//.test(icon) ? `<img src="${icon}" alt="">` : `<span class="mi">${icon}</span>`;
     return this.flyEl(h('div', 'movefly', `${art}<div class="mt">${esc(title)}</div>`), 210, 250, pid, label, 900);
   }
   // (hold: ms in the middle of the screen, at Normal speed; FLY_PACE stretches every fly-by so a move can be read)
@@ -608,9 +744,10 @@ export class AppAnim {
     label.style.opacity = '0';
     el.style.transform = `translate(${pr.left + pr.width / 2 - W / 2}px, ${pr.top + pr.height / 2 - H / 2}px) scale(.15)`;
     el.style.opacity = '0';
-    await sleep(800);
-    el.remove(); label.remove();
-    this.uiFx.settle(pid);                            // the board it landed on glows
+    // the counters (what the card cost) change a beat BEFORE the card reaches the board -- at the very end they read as
+    // late (user: ~0.25 s sooner); the card finishes its flight and the board glows on its own
+    await sleep(550);
+    sleep(250).then(() => { el.remove(); label.remove(); this.uiFx.settle(pid); });   // the board it landed on glows
   }
 
   // a spot on Mars just beyond the board's rim, on the side facing the camera

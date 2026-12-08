@@ -4,6 +4,7 @@ import { gfx } from '../quality.js';
 import * as THREE from 'three';
 import { mergeGeometries } from '../../../vendor/BufferGeometryUtils.js';
 import { BALL, BOX, Kit, TAU, V3, Y, _c, fbm2, lathe, part, smooth, tagPart } from './kit.js';
+import { adoptUber } from './uber.js';
 
 export class MoholeArt {
   // Mohole: a shaft bored deep into the crust -- a parallax-shaded bore
@@ -170,6 +171,7 @@ export class MoholeArt {
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vMoG * 1.6;');
     };
     m.customProgramCacheKey = () => 'moAnim';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     return this.mats.moAnim = this.own(m, 1);
   }
   // the Mohole's ground (uv = the board position): the concrete apron round the bore -- radial slabs with
@@ -216,6 +218,7 @@ float moJ = 0.0;
 }`);
     };
     m.customProgramCacheKey = () => 'moGround';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     return this.mats.moGround = this.own(m, 0.55);
   }
   // the bore: a disc at (x, z) whose fragment shader intersects the view ray
@@ -230,8 +233,8 @@ float moJ = 0.0;
     disc.setAttribute('aC', rep(C)); disc.setAttribute('aAx', rep(ax)); disc.setAttribute('aRef', rep(cell.east));
     disc.setAttribute('aRD', rep(new V3(rad * k, dep * k, kind === 'ucity' ? 0.034 * k : 0)));      // (z: the Underground City's floor height)
     const m = new THREE.Mesh(disc, this.mats['shaft' + kind] ||= Object.assign(new THREE.ShaderMaterial({
-      uniforms: { uTime: this.time },
-      defines: { ATRIUM: kind === 'atrium' || kind === 'ucity' ? 1 : 0, UC: kind === 'ucity' ? 1 : 0 },
+      // the look picked by a uniform, not #defines: the Mohole, the atria and the Underground City share one program
+      uniforms: { uTime: this.time, uKind: { value: kind === 'ucity' ? 2 : kind === 'atrium' ? 1 : 0 } },
       vertexShader: /* glsl */`
         attribute vec3 aC, aAx, aRef, aRD;
         varying vec3 vP, vCam, vC, vAx, vRef, vRD;
@@ -241,7 +244,7 @@ float moJ = 0.0;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: /* glsl */`
-        uniform float uTime;
+        uniform float uTime; uniform float uKind;
         varying vec3 vP, vCam, vC, vAx, vRef, vRD;
         void main(){
           vec3 d = normalize(vP - vCam), ax = normalize(vAx);
@@ -256,21 +259,21 @@ float moJ = 0.0;
             float tb = (-vRD.y - dot(vP - vC, ax)) / dot(d, ax);
             vec3 hb = vP + d * tb - vC; hb -= ax * dot(hb, ax);
             float rr = length(hb) / vRD.x, an = atan(dot(hb, side), dot(hb, vRef));
-            #if UC
+            if (uKind > 1.5) {
             float A2 = an + 3.1416;                                 // the Underground City's floor: a plaza, lawns in six sectors, a pond, lamps
             vec3 fc = mix(vec3(0.52, 0.44, 0.36), vec3(0.2, 0.42, 0.14), step(0.3, rr) * step(rr, 0.8) * step(0.2, fract(A2 * 0.9549)));
             fc = mix(fc, vec3(0.16, 0.4, 0.54), step(rr, 0.2));
             float lamp = step(0.88, fract(A2 * 1.91)) * step(abs(rr - 0.88), 0.035) + step(abs(rr - 0.235), 0.025) * step(0.72, fract(A2 * 2.55));
             col = fc * (0.6 + 0.5 * (1.0 - rr)) + vec3(1.3, 0.9, 0.5) * lamp + vec3(0.2, 0.11, 0.04);
-            #elif ATRIUM
+            } else if (uKind > 0.5) {
             float lamp = step(0.8, fract(an * 1.91)) * step(abs(rr - 0.6), 0.05);
             col = mix(vec3(0.12, 0.3, 0.1), vec3(0.2, 0.18, 0.16), step(0.75, rr)) + vec3(1.0, 0.8, 0.5) * lamp + vec3(0.25, 0.2, 0.1) * (1.0 - rr);
-            #else
+            } else {
             float fl = 0.5 + 0.5 * sin(an * 5.0 + uTime * 1.3 + rr * 9.0) * sin(rr * 13.0 - uTime * 2.1);
             col = mix(vec3(1.6, 1.2, 0.55), vec3(1.2, 0.3, 0.04), smoothstep(0.0, 1.0, rr)) * (0.8 + 0.4 * fl);
-            #endif
+            }
           } else {
-            #if UC
+            if (uKind > 1.5) {
             // the Underground City's shaft: floors of balconies (a lit rail, planters), windows lit more
             // the deeper they are, warm light rising from below, glass lifts running up and down
             float depth = -y / vRD.y, fl = -y / vRD.z, fi = floor(fl), ff = fract(fl);
@@ -289,7 +292,7 @@ float moJ = 0.0;
             float E = A * 3.0 + 0.08, ec = step(abs(fract(E) - 0.5), 0.8 / NC) * step(20.0, NC);
             float car = step(abs(depth - fract(uTime * 0.035 + floor(E) * 0.37)), 0.03);
             col = mix(col, vec3(0.1, 0.16, 0.2) * (lt + 0.3) + vec3(1.3, 1.1, 0.7) * car, ec);
-            #elif ATRIUM
+            } else if (uKind > 0.5) {
             float depth = -y / vRD.y;
             vec3 hp = h - ax * y; float an = atan(dot(hp, side), dot(hp, vRef));
             float fl = depth * 9.0, fi = floor(fl), ff = fract(fl);
@@ -300,7 +303,7 @@ float moJ = 0.0;
             col = vec3(0.62, 0.62, 0.64) * sun * (1.0 - 0.5 * step(0.88, ff));
             col = mix(col, vec3(0.08, 0.1, 0.14), win);
             col += vec3(1.1, 0.78, 0.42) * win * lit;
-            #else
+            } else {
             float depth = -y / vRD.y;                               // 0 at the lip .. 1 at the bottom
             vec3 hp = h - ax * y; float an = atan(dot(hp, side), dot(hp, vRef));
             float rib = 0.5 + 0.5 * sin(an * 28.0);
@@ -323,7 +326,7 @@ float moJ = 0.0;
             col = mix(col, vec3(1.35, 1.1, 0.72) * (1.0 - 0.4 * depth), car);
             float haze = smoothstep(0.3, 1.0, depth) * (0.6 + 0.4 * sin(an * 3.0 + depth * 14.0 - uTime * 1.2) * sin(an * 5.0 - depth * 9.0 - uTime * 0.8));
             col = mix(col, vec3(1.05, 0.5, 0.2), haze * 0.3);
-            #endif
+            }
           }
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>

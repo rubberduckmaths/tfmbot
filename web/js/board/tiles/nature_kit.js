@@ -4,6 +4,7 @@ import { mergeGeometries } from '../../../vendor/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import { gfx } from '../quality.js';
 import { BOX, Kit, TAU, V3, _c, _c2, clamp01, hash2, part, smooth, smoothGeo, tagPart, vnoise } from './kit.js';
+import { adoptUber } from './uber.js';
 
 export class NatureKit {
   // ---------------------------------------------------------------- nature kit
@@ -321,6 +322,7 @@ export class NatureKit {
 }`);
     };
     m.customProgramCacheKey = () => 'ecoAnim';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 0.55);
     return this.mats.ecoAnim = m;
   }
@@ -412,6 +414,7 @@ float ecoN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
 }`);
     };
     m.customProgramCacheKey = () => 'ecoGround';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 0.55);
     return this.mats.ecoGround = m;
   }

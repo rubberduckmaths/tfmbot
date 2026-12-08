@@ -1,6 +1,9 @@
 // space_cards.js -- the space cards leave something behind in the sky round
-// Mars. Tiny, dim, never labelled, never hoverable or clickable: scenery, not
-// game pieces. The owner's colour appears only as one faint nav light.
+// Mars. Tiny, dim, never labelled, never clickable: scenery, not game pieces.
+// The owner's colour appears only as one faint nav light. Two exceptions to "never
+// hoverable": Soletta, the big one, and the Space Elevator's base say their (card's) name
+// in a small tip when the mouse rests on them (hoverName; board3d.js skyHover times it,
+// hud.js skyTip draws it).
 //
 // Design table (card -> touch). Orbits are inclined ~50-70 deg to the home view
 // so they read as ellipses hugging the limb: the near half passes just outside
@@ -33,11 +36,14 @@
 //   Security Fleet              three tiny patrol craft in a V, retrograde                 M H
 //   Giant Space Mirror          a faint thin mirror sail in a high orbit that catches      M H
 //                               the sun now and then (a slow wobble brings the glint)
-//   Soletta                     THE big one: a segmented orbital mirror (19 hex facets  L M H
-//                               in a spoked rim, hub, service boom; ~1/8 of Mars' radius)
-//                               on an orbit whose near half swings through the open sky
-//                               under the globe; soft sun glint as it rocks; rocket-launched
-//                               when played, unfolds in orbit
+//   Soletta                     THE big one: a segmented orbital mirror (55 framed hex   L M H
+//                               facets on a shallow dish, a triangular truss rim with
+//                               thruster pods, tension stays, a hub with attitude thrusters,
+//                               a service boom with radiators and a docking module; ~1/8 of
+//                               Mars' radius) on an orbit whose near half swings through the
+//                               open sky under the globe; the sun's glint walks across the
+//                               facets as it rocks; rocket-launched when played, then unfolds
+//                               in orbit like an umbrella. Hover (mouse): its name
 //   Space Mirrors               three small mirror panels in a row                         M H
 //   Solar Wind Power            a small collector satellite with long panels               M H
 //   Asteroid Mining             a tiny captured asteroid in orbit with a tug light         M H
@@ -172,7 +178,19 @@ function lumpy() {
   g.computeVertexNormals();
   return g;
 }
-const GREY = 0xb9bec6, DARK = 0x4a5059, PANEL = 0x1f2d52, GOLD = 0xa88a4a, SAIL = 0x1c2129, SOL = 0x4a5262;
+const GREY = 0xb9bec6, DARK = 0x4a5059, PANEL = 0x1f2d52, GOLD = 0xa88a4a, SAIL = 0x1c2129;
+// Soletta's dish: y = SOLK r^2 / 2 (each facet tilted toward the axis, so the sun's glint walks across
+// them as it rocks), facets out to SOL_R, the truss rim at SOL_RIM (local units: x sizeK in the sky)
+const SOLK = 0.32, SOL_R = 0.63, SOL_RIM = 0.665, SOL_BOOM = 0.95;
+const solSag = (r) => SOLK * r * r / 2;
+// a thin bar (box) from p to q, width w: a kit part
+const _bq = new THREE.Quaternion(), _be = new THREE.Euler(), _bu = new THREE.Vector3(0, 1, 0), _bd = new THREE.Vector3();
+function bar(p, q, w, col, spec = 0) {
+  _bd.set(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+  const L = _bd.length();
+  _be.setFromQuaternion(_bq.setFromUnitVectors(_bu, _bd.divideScalar(L || 1)));
+  return [BOX(), col, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2], [_be.x, _be.y, _be.z], [w, L, w], spec];
+}
 const GEO = {
   // ring (axis Y) + spine along Y + two panel wings off the spine's ends
   station: () => kit([
@@ -280,19 +298,81 @@ const GEO = {
     [BOX(), GREY, [0, 0.008, -0.02], [0, 0, 0], [0.02, 0.012, 0.04]],
   ]),
   giant: () => kit([[CYL(16), SAIL, [0, 0, 0], [0, 0, 0], [0.34, 0.003, 0.34], 1], [BOX(), DARK, [0, -0.01, 0], [0, 0, 0], [0.03, 0.02, 0.03]]]),
-  // Soletta: the big one -- a segmented mirror (19 hex facets, ~1.2 across) in a spoked rim, a hub and a short service boom
+  // Soletta: the big one -- a segmented orbital mirror ~1.35 across. Local +Y = the reflecting face
+  // (the dish's axis), the service boom along -Z (the orbit's trailing side). 55 hex facets on the
+  // dish, each on a slightly larger, lighter backing plate that shows as a thin frame line round it;
+  // a triangular truss rim (three rings, zig-zag struts) with four thruster pods; six thin tension
+  // spokes over the face, twelve stays behind it from a mast; a hub with four attitude-thruster
+  // quads; a square-truss boom past the rim with two radiator panels and a small docking module.
+  // ~23k vertices (~7.7k triangles) in one InstancedMesh (one draw, the shared program): cheap enough for Low.
   soletta: () => {
-    const a = 0.128, P = [], d = Math.sqrt(3) * a;
-    for (let q = -2; q <= 2; q++) for (let r2 = -2; r2 <= 2; r2++) {
-      if (Math.abs(q + r2) > 2) continue;
-      const x = d * (q + r2 / 2), z = d * r2 * Math.sqrt(3) / 2;
-      P.push([CYL(6), [SOL, 0x5c6577, 0x434a59][((q - r2) % 3 + 3) % 3], [x, 0, z], [0, Math.PI / 6, 0], [2 * a * 0.97, 0.004, 2 * a * 0.97], 0.5]);   // (facets a touch uneven: segments)
+    const a = 0.088, d = Math.sqrt(3) * a, P = [], K = SOLK, RIM = SOL_RIM;
+    const FAC = [0x6a7794, 0x7784a2, 0x5e6a86], FRAME = 0xd3d8df, TRUSS = 0xc3c8cf, STAY = 0xd5d9df, WHITE = 0xe4e7eb;
+    for (let q = -4; q <= 4; q++) for (let r2 = -4; r2 <= 4; r2++) {
+      const x = d * (q + r2 / 2), z = d * r2 * Math.sqrt(3) / 2, r = Math.hypot(x, z);
+      if (Math.abs(q + r2) > 4 || r > 0.555) continue;
+      const y = solSag(r), rot = [-K * z, 0, K * x];
+      P.push([CYL(6), FAC[((q - r2) % 3 + 3) % 3], [x, y + 0.002, z], rot, [1.86 * a, 0.003, 1.86 * a], 1]);   // the facet
+      P.push([CYL(6), FRAME, [x, y - 0.0015, z], rot, [2.03 * a, 0.003, 2.03 * a], 0.25]);                    // its frame
     }
-    P.push([new THREE.TorusGeometry(0.6, 0.009, 4, 36), GREY, [0, -0.004, 0], [PI2, 0, 0]]);
-    for (let i = 0; i < 6; i++) { const t = i * Math.PI / 3; P.push([BOX(), DARK, [Math.cos(t) * 0.3, -0.008, Math.sin(t) * 0.3], [0, -t, 0], [0.6, 0.008, 0.012]]); }
-    P.push([CYL(8), GREY, [0, -0.03, 0], [0, 0, 0], [0.09, 0.05, 0.09]]);
-    P.push([CYL(4), DARK, [0, -0.12, 0], [0, 0, 0], [0.012, 0.18, 0.012]]);
-    P.push([BOX(), GOLD, [0, -0.22, 0], [0, 0, 0], [0.06, 0.04, 0.05]]);
+    // the truss rim: front, back and outer rings, struts zig-zagging between them, four thruster pods
+    const yr = solSag(RIM), N = 40, ring = (rad, y) => [new THREE.TorusGeometry(rad, 0.0065, 4, 60), TRUSS, [0, y, 0], [PI2, 0, 0], [1, 1, 1], 0.4];
+    const F = (t, rad, y) => [Math.cos(t) * rad, y, Math.sin(t) * rad];
+    const yf = yr + 0.012, yb = yr - 0.024, ro = RIM + 0.03, yo = yr - 0.006;
+    P.push(ring(RIM, yf), ring(RIM, yb), ring(ro, yo));
+    for (let i = 0; i < N; i++) {
+      const t0 = i / N * Math.PI * 2, t1 = (i + 0.5) / N * Math.PI * 2;
+      P.push(bar(F(t0, RIM, yf), F(t1, RIM, yb), 0.0045, TRUSS, 0.3));
+      P.push(bar(F(t1, RIM, yb), F(t0 + Math.PI * 2 / N, RIM, yf), 0.0045, TRUSS, 0.3));
+      P.push(bar(F(t0, RIM, yf), F(t1, ro, yo), 0.004, TRUSS, 0.3));
+      if (i % 2 === 0) P.push(bar(F(t0, RIM, yf), F(t0, ro, yo), 0.004, DARK));
+    }
+    for (let i = 0; i < 4; i++) {
+      const t = (i + 0.5) * PI2, [x, , z] = F(t, ro + 0.012, 0);
+      P.push([BOX(), GREY, [x, yo, z], [0, -t, 0], [0.034, 0.03, 0.03], 0.3]);
+      for (const sy of [1, -1]) P.push([new THREE.ConeGeometry(0.007, 0.016, 6), DARK, [x, yo + sy * 0.022, z], [sy > 0 ? Math.PI : 0, 0, 0]]);   // nozzles fore and aft
+    }
+    // tension spokes over the face (hub rim -> front ring), stays behind it (mast tip -> back ring)
+    const hubR = 0.068, ym = -0.27;
+    for (let i = 0; i < 6; i++) { const t = (i + 0.5) * Math.PI / 3; P.push(bar(F(t, hubR, 0.03), F(t, RIM, yf), 0.0028, DARK)); }
+    P.push([new THREE.CylinderGeometry(0.009, 0.02, -ym, 8), TRUSS, [0, ym / 2, 0], [0, 0, 0], [1, 1, 1], 0.3]);   // mast
+    P.push([CYL(8), GREY, [0, ym, 0], [0, 0, 0], [0.04, 0.02, 0.04]]);
+    for (let i = 0; i < 12; i++) P.push(bar([0, ym, 0], F(i * Math.PI / 6, RIM, yb), 0.0028, STAY, 0.5));
+    for (let i = 0; i < 12; i++) { const t = i * Math.PI / 6; P.push(bar(F(t, 0.05, -0.02), F(t, RIM - 0.01, yb), 0.004, DARK)); }   // ribs under the dish
+    // the hub: drum, gold band, top deck with a sun sensor, four attitude-thruster quads
+    P.push([CYL(14), GREY, [0, 0.012, 0], [0, 0, 0], [2 * hubR, 0.05, 2 * hubR], 0.35]);
+    P.push([new THREE.TorusGeometry(hubR, 0.005, 4, 24), GOLD, [0, 0.02, 0], [PI2, 0, 0]]);
+    P.push([CYL(14), DARK, [0, 0.04, 0], [0, 0, 0], [0.09, 0.012, 0.09]]);
+    P.push([BOX(), 0x2a3550, [0.018, 0.05, 0.012], [0, 0.4, 0], [0.026, 0.006, 0.018], 0.8]);
+    P.push([new THREE.ConeGeometry(0.014, 0.008, 10, 1, true), WHITE, [-0.02, 0.054, -0.012], [Math.PI, 0, 0]]);
+    for (let i = 0; i < 4; i++) {
+      const t = (i + 0.5) * PI2, [x, , z] = F(t, hubR + 0.006, 0), tx = -Math.sin(t), tz = Math.cos(t);
+      P.push([BOX(), 0xd2d5da, [x, 0.022, z], [0, -t, 0], [0.016, 0.016, 0.016], 0.3]);
+      for (const sg of [1, -1]) P.push([new THREE.ConeGeometry(0.0045, 0.011, 6), DARK, [x + tx * sg * 0.012, 0.022, z + tz * sg * 0.012], [0, -t - PI2, sg * PI2]]);   // nozzles either way round the hub
+      P.push([new THREE.ConeGeometry(0.0045, 0.011, 6), DARK, [x, 0.036, z], [Math.PI, 0, 0]]);
+    }
+    // the service boom: a square truss past the rim (-Z), radiators either side, a docking module at the end
+    const z0 = -(RIM - 0.01), z1 = -SOL_BOOM, yB = yb + 0.012, w2 = 0.016, bays = 6;
+    for (const [dx, dy] of [[w2, w2], [-w2, w2], [w2, -w2], [-w2, -w2]]) P.push(bar([dx, yB + dy, z0], [dx, yB + dy, z1], 0.0045, TRUSS, 0.3));
+    for (let i = 0; i <= bays; i++) {
+      const z = z0 + (z1 - z0) * i / bays, zn = z0 + (z1 - z0) * (i + 1) / bays;
+      P.push([BOX(), TRUSS, [0, yB + w2, z], [0, 0, 0], [2 * w2, 0.003, 0.003]], [BOX(), TRUSS, [0, yB - w2, z], [0, 0, 0], [2 * w2, 0.003, 0.003]]);
+      if (i < bays) { const s = i % 2 ? 1 : -1; P.push(bar([-w2, yB + w2, z], [w2, yB + w2, zn], 0.003, TRUSS), bar([s * w2, yB - w2, z], [s * w2, yB + w2, zn], 0.003, TRUSS), bar([-s * w2, yB + w2, z], [-s * w2, yB - w2, zn], 0.003, TRUSS)); }
+    }
+    for (const sx of [1, -1]) {
+      const cx = sx * (w2 + 0.075), cz = -0.8;
+      P.push([BOX(), WHITE, [cx, yB, cz], [0, 0, 0], [0.12, 0.004, 0.17], 0.45]);                                   // radiator
+      for (const k of [-1, 0, 1]) P.push([BOX(), 0x8d939c, [cx, yB + 0.0025, cz + k * 0.045], [0, 0, 0], [0.12, 0.0015, 0.004]]);   // its seams
+      P.push([BOX(), GREY, [sx * (w2 + 0.008), yB, cz], [0, 0, 0], [0.018, 0.008, 0.02]]);                           // the hinge arm
+    }
+    const zm = z1 - 0.055;
+    P.push([CYL(12), 0xd9dce1, [0, yB, zm], [PI2, 0, 0], [0.07, 0.1, 0.07], 0.45]);                                    // the docking module
+    P.push([CYL(12), GOLD, [0, yB, zm + 0.03], [PI2, 0, 0], [0.074, 0.012, 0.074]]);
+    P.push([new THREE.TorusGeometry(0.024, 0.005, 4, 16), GREY, [0, yB, zm - 0.054]]);                                // docking ring
+    P.push([CYL(10), DARK, [0, yB, zm - 0.056], [PI2, 0, 0], [0.036, 0.008, 0.036]]);
+    P.push([BOX(), 0xffd08a, [0, yB + 0.035, zm], [0, 0, 0], [0.004, 0.0015, 0.05], 2]);                              // a lit window strip
+    P.push(bar([0.02, yB + 0.03, zm + 0.02], [0.03, yB + 0.075, zm + 0.02], 0.003, DARK));                         // antenna
+    for (const sx of [1, -1]) P.push([BOX(), 0xd2d5da, [sx * 0.037, yB, zm - 0.03], [0, 0, 0], [0.01, 0.012, 0.012]], [new THREE.ConeGeometry(0.004, 0.01, 6), DARK, [sx * 0.045, yB, zm - 0.03], [0, 0, sx * PI2]]);   // its thrusters
     return kit(P);
   },
   mirrors: () => kit([[BOX(), SAIL, [0, 0, 0], [0, 0, 0], [0.12, 0.003, 0.12], 1], [BOX(), DARK, [0, -0.008, 0], [0, 0, 0], [0.02, 0.012, 0.02]]]),
@@ -470,8 +550,10 @@ export class SpaceCards {
 
   // ---------------------------------------------------------------- build
   ensure() {
+    if (this.root) this.root.visible = !gfx.low && !this.off;
+    if (gfx.low) return false;                        // (decoration: never built at Low -- Board3D ensureLevel -- hidden after a step down)
     if (this.built) return true;
-    if (!this.b.planet || !this.b.home || !this.b.camera) return false;
+    if (!this.b.planet || !this.b.home || !this.b.camera || !this.b.decorReady) return false;
     this.build();
     return true;
   }
@@ -589,9 +671,12 @@ export class SpaceCards {
     add('rock', 0, [0.12, 0.04, 0], 0xffb060, -0.5, 0.2, 0.02);
     add('rock', 0, [0.12, 0.0, 0.03], 0x000000, 0, 0, 0.016, true);
     add('giant', 0, [0, -0.02, 0], 0x000000, 0, 0, 0.018, true);
-    add('soletta', 0, [0, -0.06, 0], 0x000000, 0, 0, 0.022, true);
-    add('soletta', 0, [0.6, 0.01, 0], 0xffffff, 0.3, 0, 0.022);
-    add('soletta', 0, [-0.6, 0.01, 0], 0xffffff, 0.3, 0.5, 0.022);
+    { const yr = solSag(SOL_RIM), zm = -SOL_BOOM - 0.055;
+      add('soletta', 0, [0.045, yr + 0.01, zm], 0x000000, 0, 0, 0.022, true);              // owner, on the docking module
+      add('soletta', 0, [0, yr + 0.03, zm + 0.04], 0xff5040, 0.3, 0.2, 0.024);           // its beacon
+      add('soletta', 0, [SOL_RIM + 0.04, yr, 0], 0xffffff, 0.3, 0, 0.022);              // rim strobes
+      add('soletta', 0, [-SOL_RIM - 0.04, yr, 0], 0xffffff, 0.3, 0.5, 0.022);
+      add('soletta', 0, [0, 0, 0], 0xfff2dc, 0, 0, 0.06); S[S.length - 1].glint = true; }   // the sun's glint (solGlint moves it)
     add('mirrors', 0, [0, -0.02, 0], 0x000000, 0, 0, 0.016, true);
     add('relay', 0, [0, 0.06, 0], 0x7dff9a, 0.22, 0, 0.03);
     add('relay', 0, [0, -0.03, 0], 0x000000, 0, 0, 0.016, true);
@@ -649,6 +734,7 @@ export class SpaceCards {
     if (this.warmed || !this.built) return;
     this.warmed = true;
     const ms = [...Object.values(this.T).flatMap((T) => [T.mesh, ...(T.extra || [])]).filter(Boolean), this.shuttles];
+    if (this.b.warmAll) return;                    // (board3d.js warmAll compiles and draws every object in the scene, hidden ones too, before the board shows)
     const vis = ms.map((m) => m.visible), cnt = this.shuttles.count;
     ms.forEach((m) => { m.visible = true; }); this.shuttles.count = 1;
     try { this.b.renderer.compile(this.b.scene, this.b.camera); } catch { /* best effort */ }
@@ -859,6 +945,61 @@ export class SpaceCards {
     if (this.T?.[key]?.o) this.launch(key);
   }
 
+  // Soletta's sun glint: the point of the dish (y = SOLK r^2 / 2) whose normal is the sun-viewer half
+  // vector -- sets L.p there (local) and returns its strength, 0 when that point is off the mirror or
+  // the mirror is in Mars' shadow
+  solGlint(T, L) {
+    const e = T.mats[0].elements, { B, C } = this.tmp, SUN = this.H.SUN;
+    B.set(e[12], e[13], e[14]);
+    const sd = B.dot(SUN);
+    if (sd < 0 && C.copy(B).addScaledVector(SUN, -sd).length() < this.R) return 0;
+    C.copy(this.b.camera.position).sub(B).normalize().add(SUN).normalize();
+    const hx = (C.x * e[0] + C.y * e[1] + C.z * e[2]) / Math.hypot(e[0], e[1], e[2]);
+    const hy = (C.x * e[4] + C.y * e[5] + C.z * e[6]) / Math.hypot(e[4], e[5], e[6]);
+    const hz = (C.x * e[8] + C.y * e[9] + C.z * e[10]) / Math.hypot(e[8], e[9], e[10]);
+    if (hy < 0.3) return 0;
+    const x = -hx / (SOLK * hy), z = -hz / (SOLK * hy), r = Math.hypot(x, z);
+    if (r > SOL_R - 0.05) return 0;
+    L.p.set(x, solSag(r) + 0.008, z);
+    return 1 - (r / (SOL_R - 0.05)) ** 3;
+  }
+
+  // ---------------------------------------------------------------- hover
+  // The one hoverable piece of scenery: the card's (English) name if `ray` (board3d's pointer ray) is on
+  // Soletta, else null. Cheap: a bounding-sphere reject, then the dish as a disc in its plane, the hub,
+  // and the boom; never through the globe. (board3d.js skyHover times the tip, hud.js skyTip shows it.)
+  hoverName(ray) {
+    if (this.off) return null;
+    const hv = this.hv ||= { c: new THREE.Vector3(), n: new THREE.Vector3(), p: new THREE.Vector3(), q: new THREE.Vector3(), pl: new THREE.Plane(), g: new THREE.Sphere(new THREE.Vector3(), this.R) };
+    return this.hoverSoletta(ray, hv) || this.hoverElevator(ray, hv);
+  }
+  // the Space Elevator's base on the limb (owner 10-10: "should have a tooltip stating it's the space elevator, similar
+  // to soletta"): a cone round the tower, as wide as the deck at the ground, narrowing to the tether head
+  hoverElevator(ray, hv) {
+    const E = this.T?.elevator, an = E?.anchor;
+    if (!E || !E.shown || !an || E.k < 0.5) return null;
+    const s = an.s, d2 = ray.distanceSqToSegment(an.P, an.foot, hv.p, hv.q);
+    const t = Math.min(1, hv.q.distanceTo(an.P) / (ELEV.H * s)), r = (0.56 - 0.4 * t) * s;
+    if (d2 > r * r) return null;
+    const g = ray.intersectSphere(hv.g, hv.c);
+    if (g && g.distanceTo(ray.origin) < hv.p.distanceTo(ray.origin) - 0.3 * s) return null;    // behind Mars
+    return 'Space Elevator';
+  }
+  hoverSoletta(ray, hv) {
+    const T = this.T?.soletta;
+    if (!T || !T.shown || T.k < 0.5) return null;
+    const e = T.mats[0].elements, s = Math.hypot(e[4], e[5], e[6]), c = hv.c.set(e[12], e[13], e[14]);
+    if (ray.distanceSqToPoint(c) > (1.15 * s) ** 2) return null;
+    const g = ray.intersectSphere(hv.g, hv.p);
+    if (g && g.distanceTo(ray.origin) < c.distanceTo(ray.origin) - 0.3 * s) return null;    // behind Mars
+    const rd = (SOL_RIM + 0.04) * s;
+    if (ray.intersectPlane(hv.pl.setFromNormalAndCoplanarPoint(hv.n.set(e[4], e[5], e[6]).divideScalar(s), c), hv.p) && hv.p.distanceToSquared(c) < rd * rd) return 'Soletta';
+    if (ray.distanceSqToPoint(c) < (0.1 * s) ** 2) return 'Soletta';                          // edge-on: the hub
+    hv.p.set(0, solSag(SOL_RIM), -(SOL_RIM + SOL_BOOM) / 2 - 0.05).applyMatrix4(T.mats[0]);
+    if (ray.distanceSqToPoint(hv.p) < (0.25 * s) ** 2) return 'Soletta';                      // the boom and its module
+    return null;
+  }
+
   // ---------------------------------------------------------------- frame
   // (scenery must never take the frame down: any error switches the module off)
   tick(t, dt) {
@@ -899,7 +1040,7 @@ export class SpaceCards {
       if (!Tk.mesh) continue;
       Tk.mesh.visible = show;
       if (!show) continue;
-      const s = (Tk.kind === 'fixed' ? 1 : smooth(Tk.k)) * this.sizeK;
+      const s = (Tk.kind === 'fixed' ? 1 : smooth(key === 'soletta' ? clamp01(Tk.k * 4) : Tk.k)) * this.sizeK;   // (Soletta: a folded bundle first, see below)
       for (let i = 0; i < Tk.n; i++) {
         const Mi = Tk.mats[i];
         if (Tk.kind === 'orbit') {
@@ -909,7 +1050,10 @@ export class SpaceCards {
             // the sail faces between the sun and the viewer, rocking slowly: it catches the sun now and then
             U.copy(this.H.SUN).add(A.copy(cam).sub(P).normalize()).normalize();
             U.addScaledVector(F, key === 'soletta' ? 0.4 * Math.sin(T0 * 0.09 + 1.3) : 0.3 + 0.55 * Math.sin(T0 * 0.13 + Tk.o.ph + i * 0.9)).normalize();   // (Soletta: a soft glint every ~35 s)
+            if (key === 'soletta') U.addScaledVector(Tk.o.n, 0.12 * Math.sin(T0 * 0.053 + 0.4)).normalize();   // (and a slower sway across: the glint walks in 2D)
             this.basis(Mi, P, F.addScaledVector(U, -F.dot(U)), U, s);
+            // Soletta unfolds like an umbrella: the bundle opens out radially, turning as it goes
+            if (key === 'soletta' && Tk.k < 1) { const ke = smooth(clamp01((Tk.k - 0.12) / 0.88)), rr = 0.08 + 0.92 * ke; Mi.multiply(N.makeRotationY((1 - ke) * 1.8)).scale(A.set(rr, 1, rr)); }
           } else {
             this.basis(Mi, P, F, U.copy(Tk.o.n), s);
             Mi.multiply(Tk.rot).multiply(N.makeRotationY(T0 * Tk.spin));
@@ -928,6 +1072,7 @@ export class SpaceCards {
       const L = S[j], Tk = L.T;
       let a = Tk.shown ? (Tk.kind === 'fixed' ? smooth(Tk.k) : Tk.k) : 0;
       if (L.g) a = Tk.shown && Tk.anchor ? Tk.lk[L.g] : 0;          // the elevator's lights come on in stages (elevFrame)
+      if (L.glint && a > 0) a = 0.75 * this.solGlint(Tk, L) * clamp01((Tk.k - 0.9) * 10);
       if (a <= 0) { lp.setXYZ(j, 0, 0, 0); lc.setXYZ(j, 0, 0, 0); continue; }
       if (L.inst >= 0) P.copy(L.p).applyMatrix4(Tk.mats[L.inst]);
       else if (Tk.key === 'vesta') P.copy(Tk.pos).addScaledVector(this.hr, L.p.x).addScaledVector(this.hu, L.p.y).addScaledVector(this.f, L.p.z);
@@ -950,7 +1095,7 @@ export class SpaceCards {
       if (!L.T) { setDyn(P.set(0, 0, 0), warm, 0, 0.05); continue; }
       const k = (t - L.t0) / L.dur;
       if (k >= 1) {                                                  // in orbit: the object unfolds
-        L.T.deploy = { t0: t, dur: L.T.key === 'soletta' ? 4 : 1.6 }; L.T.k = 0.001; L.T = null;   // (the big mirror unfolds slowly)
+        L.T.deploy = { t0: t, dur: L.T.key === 'soletta' ? 5 : 1.6 }; L.T.k = 0.001; L.T = null;   // (the big mirror unfolds slowly)
         setDyn(P.set(0, 0, 0), warm, 0, 0.05); continue;
       }
       const e = Math.pow(clamp01(k), 1.5);

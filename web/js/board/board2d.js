@@ -16,6 +16,7 @@
 import { MAP_KEYS, MAP_LABELS } from './board3d.js';
 import { tName, onLangChange } from '../i18n.js';
 import { MAP_TEX_V } from './layout.js';
+import { asset } from '../assets.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const HEX_R = 1 / Math.sqrt(3);          // pointy-top hex circumradius, column pitch 1 (as board3d.js)
@@ -150,7 +151,7 @@ export class Board2D {
     el('circle', { cx: 0, cy: 0, r: R, fill: `url(#${id}s)` }, g);
     const real = Object.values(MAP_KEYS).includes(key);
     const light = innerWidth * devicePixelRatio < 1400;
-    const url = real ? `assets/maps/${key}/region${light ? '_1k' : ''}.webp?v=${MAP_TEX_V}` : 'assets/mars_disc.jpg';
+    const url = real ? asset(`maps/${key}/region${light ? '_1k' : ''}.webp`, `v=${MAP_TEX_V}`) : asset('mars_disc.jpg');
     this.terrainReady = new Promise((res) => {
       const im = new Image();
       const done = () => { clearTimeout(to); res(); };
@@ -197,11 +198,11 @@ export class Board2D {
     let x = w / 2 - (span + (cost ? 5 + bs : 0)) / 2;
     icons.forEach((ic, k) => {
       if (k) x += step(k);
-      el('image', { class: 'b2-bonus', href: `assets/res/${ic}.png`, x: x.toFixed(1), y: (h / 2 - box[k].h / 2).toFixed(1), width: box[k].w.toFixed(1), height: box[k].h.toFixed(1) }, g);
+      el('image', { class: 'b2-bonus', href: asset(`res/${ic}.png`), x: x.toFixed(1), y: (h / 2 - box[k].h / 2).toFixed(1), width: box[k].w.toFixed(1), height: box[k].h.toFixed(1) }, g);
     });
     if (cost) {
       const bx = x + (box.length ? box[box.length - 1].w + 5 : 0), by = h / 2 - bs / 2 + sz * 0.06;
-      el('image', { class: 'b2-bonus', href: 'assets/res/megacredit.png', x: bx, y: by, width: bs, height: bs }, g);
+      el('image', { class: 'b2-bonus', href: asset('res/megacredit.png'), x: bx, y: by, width: bs, height: bs }, g);
       const tx = el('text', { class: 'b2-cost', x: bx + bs / 2 - bs * 0.03, y: by + bs * 0.56, 'font-size': Math.round(bs * 0.64) }, g);
       tx.textContent = `-${cost}`;
     }
@@ -285,21 +286,10 @@ export class Board2D {
     requestAnimationFrame(step);
   }
   centre() { const b = this.box; return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }; }
-  // a bot move or a hint off screen (zoomed in or panned away): glide to it
-  ensureVisible(space) {
-    const c = this.cells[space];
-    if (!c) return;
-    const p = this.screenOf(space), f = this.free(), m = 30, x = p.x - this.orgX, y = p.y - this.orgY;
-    if (x > f.x0 + m && x < f.x0 + f.w - m && y > f.y0 + m && y < f.y0 + f.h - m) return;
-    const p0 = this.pan || this.centre(), t0 = performance.now();
-    const step = (now) => {
-      const k = Math.min(1, (now - t0) / 450), e = 1 - Math.pow(1 - k, 3);
-      this.pan = { x: p0.x + (c.x - p0.x) * e, y: p0.y + (c.y - p0.y) * e };
-      this.apply();
-      if (k < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }
+  // The camera is the player's alone: it never moves without their input (a drag, the wheel / a pinch, a double-click
+  // or H for the home view). A bot move, a hint or a replay step off screen used to glide the map to it here, which
+  // players found jarring (user, 2026-10-03; the 3D globe never did). Kept as a no-op so no caller can move it.
+  ensureVisible(space) { }
   ensureVisibleAuto(space) { this.ensureVisible(space); }
   screenOf(space) {
     const c = this.cells[space];
@@ -359,15 +349,15 @@ export class Board2D {
     const f = 0.95, W = f, H = 2 * HEX_R * f;
     const img = (href, s = 1, dy = 0) => el('image', { href, x: (-W * s / 2).toFixed(4), y: (-H * s / 2 + dy).toFixed(4), width: (W * s).toFixed(4), height: (H * s).toFixed(4) }, g);
     const special = SPECIAL_ICON[type];
-    if (type === 0) img('assets/tiles/ocean.png');
+    if (type === 0) img(asset('tiles/ocean.png'));
     else if (type === 1) this.greenery(g, owner);
-    else if (type === 2) img('assets/tiles/city.png');
+    else if (type === 2) img(asset('tiles/city.png'));
     else if (type === 3) {                      // Capital: a city with a gold star
-      img('assets/tiles/city.png');
+      img(asset('tiles/city.png'));
       el('path', { class: 'b2-capital', d: starPath(0.2, -0.3, 0.13) }, g);
     } else {
-      img('assets/tiles/special.png');
-      if (special) el('image', { href: `assets/tiles/${special}.png`, x: -0.29, y: -0.3, width: 0.58, height: 0.58 }, g);
+      img(asset('tiles/special.png'));
+      if (special) el('image', { href: asset(`tiles/${special}.png`), x: -0.29, y: -0.3, width: 0.58, height: 0.58 }, g);
     }
     if (owner >= 0) {
       const pc = css(this.playerColors[owner] ?? 0xffffff);
@@ -457,7 +447,7 @@ export class Board2D {
     const c = this.cells[space];
     const outer = el('g', { class: 'b2-ghostw', transform: `translate(${c.x},${c.y - 0.12 * c.k}) scale(${c.k})` }, this.lGhost);
     const g = el('g', { class: 'b2-ghostin' }, outer);
-    el('image', { href: `assets/tiles/${tileArt(this.ghostKind)}.png`, x: -0.45, y: -HEX_R * 0.9, width: 0.9, height: 2 * HEX_R * 0.9 }, g);
+    el('image', { href: asset(`tiles/${tileArt(this.ghostKind)}.png`), x: -0.45, y: -HEX_R * 0.9, width: 0.9, height: 2 * HEX_R * 0.9 }, g);
     this.ghost = outer;
   }
   // a pick inside a multi-tile placement (Giant Ice Asteroid's 2 oceans...): the tile rests on the hex, ringed, until the tiles land
@@ -465,7 +455,7 @@ export class Board2D {
     const c = this.cells[space];
     if (!c) return;
     const g = el('g', { class: 'b2-picked', transform: `translate(${c.x},${c.y}) scale(${c.k})` }, this.lMarks);
-    el('image', { href: `assets/tiles/${tileArt(kind)}.png`, x: -0.42, y: -HEX_R * 0.84, width: 0.84, height: 2 * HEX_R * 0.84, opacity: 0.95 }, g);
+    el('image', { href: asset(`tiles/${tileArt(kind)}.png`), x: -0.42, y: -HEX_R * 0.84, width: 0.84, height: 2 * HEX_R * 0.84, opacity: 0.95 }, g);
     el('polygon', { class: 'b2-pickring', points: hexPts(HEX_R * 1.0) }, g);
     this.picked.push(g);
   }
@@ -515,6 +505,7 @@ export class Board2D {
     let down = null, pinch = null;
     svg.addEventListener('pointerdown', (e) => {
       if (e.button > 0 && e.pointerType === 'mouse') return;
+      if (e.pointerType === 'mouse') this.onHover?.(-1, e);       // (a press or a drag: no hex tip popping up under it)
       try { svg.setPointerCapture?.(e.pointerId); } catch {}   // (throws if the pointer was already released)
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 1) down = { x: e.clientX, y: e.clientY, pan: { ...(this.pan || this.centre()) }, moved: false };

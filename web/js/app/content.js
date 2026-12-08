@@ -14,7 +14,6 @@ export const MAPS = [
   { id: 7, key: 'vastitas-borealis-novus', name: 'Vastitas Borealis', blurb: 'The vast northern plains running up to the polar ice cap.',
     ms: ['Agronomist', 'Engineer', 'Spacefarer', 'Geologist', 'Farmer'], aw: ['Traveller', 'Landscaper', 'Highlander', 'Promoter', 'Blacksmith'] },
 ];
-export const MOOD_RANK = { none: 0, science: 1, nature: 2, city: 3, water: 4, space: 5, impact: 6 };
 export const SP = [
   { name: 'Sell patents', cost: '+1/card', what: 'Discard a card for 1 M€' },
   { name: 'Power plant', cost: 11, what: '+1 energy production' },

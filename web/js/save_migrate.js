@@ -1,5 +1,6 @@
 // save_migrate.js -- saved games from older engine layouts, re-laid out byte for byte so they load into this build.
-// Each step maps one layout to the next; a save is walked through every step after its own layout.
+// Each step maps one layout to the next; a save is walked through every step after its own layout, up to the
+// layout of the engine that loads it (never past it: a step for a newer engine leaves this build's saves alone).
 // Layouts are measured from wasm32 builds of the commits named (sizeof / offsetof of TwSession, TfmState, TfmPlayer).
 
 // tfmc a650976 (S163, tfm-web 864d77f): TfmPlayer grew 1208 -> 1216 bytes -- Valley Trust's drawn bonus preludes
@@ -28,10 +29,39 @@ function s162to163(old) {
   return out;
 }
 
-// bytes + meta of a save -> { bytes, meta } in the S163-or-later layout, or null if no step applies.
-// A pre-S163 save has no meta.inner and is exactly 93184 bytes.
-export function migrateSave(bytes, meta = {}) {
-  if (meta.inner != null) return { bytes, meta };
-  if (bytes.byteLength === S162.sess) return { bytes: s162to163(bytes), meta: { ...meta, inner: S163_INNER, migrated: 's163' } };
-  return null;
+// tfmc exp-c1 (Colonies C1 milestone a, 86610804; tools/expc1/TFMWEB_NOTES.md): TfmState gained its last member, the
+// 144-byte colonies block `col` (7232 -> 7376), in both game states: su.st at 0 and play_tmp (83936 -> 84080).
+// All zero = colonies off, exactly (the engine reads none of it unless col.on). S163-layout saves are 93264..93720
+// bytes (S188h's knowledge and F137's auto_buy were appended at the end); their tail after play_tmp moves by +288.
+const COL = 144, ST = 7232, TMP = 83936;              // the block; old sizeof(TfmState); old offset of play_tmp
+export const C1_INNER = 4223422009;       // tw_layout_inner() of the exp-c1 layout (0xfbbc4e39)
+
+function s163toC1(old) {
+  const out = new Uint8Array(old.byteLength + 2 * COL);
+  out.set(old.subarray(0, ST), 0);                      // su.st; its colonies block stays zero
+  out.set(old.subarray(ST, TMP), ST + COL);             // the rest of TfmSetup .. up to play_tmp: +144
+  out.set(old.subarray(TMP, TMP + ST), TMP + COL);      // play_tmp; its colonies block stays zero
+  out.set(old.subarray(TMP + ST), TMP + ST + 2 * COL);  // play_saved_phase .. the session end: +288
+  return out;
+}
+
+// from (meta.inner; null = pre-S163, which saved none) -> to
+const STEPS = [
+  { from: null, to: S163_INNER, ok: (b) => b.byteLength === S162.sess, run: s162to163, tag: 's163' },
+  { from: S163_INNER, to: C1_INNER, ok: (b) => b.byteLength >= S163.sess, run: s163toC1, tag: 'c1' },
+];
+
+// bytes + meta of a save -> { bytes, meta } in the layout `target` (this engine's tw_layout_inner), or the save
+// unchanged when no step leads on from its layout (the worker then sees the inner mismatch and starts a new game)
+export function migrateSave(bytes, meta = {}, target = S163_INNER) {
+  target >>>= 0;
+  for (let guard = 0; guard < STEPS.length; guard++) {
+    const at = meta.inner == null ? null : meta.inner >>> 0;
+    if (at === target) break;
+    const st = STEPS.find((s) => s.from === at && s.ok(bytes));
+    if (!st || !STEPS.some((s) => s.to === target)) break;
+    bytes = st.run(bytes);
+    meta = { ...meta, inner: st.to, migrated: meta.migrated ? meta.migrated + '+' + st.tag : st.tag };
+  }
+  return { bytes, meta };
 }

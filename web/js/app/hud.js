@@ -1,14 +1,38 @@
 // hud.js -- App's always-on screen: the global parameter tracks, the player boards, a player's tableau,
 // the action panel and turn rows, the status line and toasts, and layout() (the globe's insets).
-import { t, tagName } from '../i18n.js';
-import { CARD_RES_ICON, RES, TAGS, cardActions, cardEl, cardName } from '../cards/cards.js';
+import { t, tagName, tj } from '../i18n.js';
+import { CARD_RES_ICON, RES, TAGS, cardActions, cardEl, cardName, cardTags } from '../cards/cards.js';
 import { $, h, esc } from '../dom.js';
 import { D, AK } from '../protocol.js';
 import { SP } from './content.js';
-import { PCOL, PMARK_MS, STACK_N, TB_VIEWS, critName, lsPick, maName, resName, spName } from './shared.js';
+import { PCOL, PHONE_DRAWER, PMARK_MS, REPLAY, STACK_N, TB_VIEWS, cresName, critName, lsPick, maName, resName, spName, tiedIds } from './shared.js';
+import { asset } from '../assets.js';
 
-// where the action panel is a drawer behind the Actions button (style: @media in app.css, #actions-toggle)
-const PHONE_DRAWER = '(max-width: 640px) and (orientation: portrait)';
+// the phone columns' track colours (app.css .gside --tc): a colour per step, between stops [position 0..1, '#rrggbb']
+const TRACK_RAMP = {
+  '#t-temp': [[0, '#4a2bd4'], [3 / 18, '#3158f0'], [6 / 18, '#2398ee'], [8 / 18, '#2fc6ec'], [9 / 18, '#bfeef0'], [10 / 18, '#f7e47a'], [12 / 18, '#fbbf32'], [14 / 18, '#ff8a2a'], [16 / 18, '#f5532b'], [1, '#e0242f']],
+  '#t-oxy': [[0, '#1f9c72'], [0.5, '#3cc86c'], [1, '#b4f062']],
+};
+const rampAt = (stops, x) => {
+  let j = 1; while (j < stops.length - 1 && stops[j][0] < x) j++;
+  const [p0, c0] = stops[j - 1], [p1, c1] = stops[j], f = Math.max(0, Math.min(1, (x - p0) / (p1 - p0 || 1)));
+  const ch = (c, i) => parseInt(c.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return '#' + [0, 1, 2].map((i) => Math.round(ch(c0, i) + (ch(c1, i) - ch(c0, i)) * f).toString(16).padStart(2, '0')).join('');
+};
+
+// Protected Habitats' badge on a player's plants (renderPlayers): a shield
+const SHIELD_SVG = '<svg viewBox="0 0 16 18" aria-hidden="true"><path d="M8 1 14.6 3.6V8.6C14.6 12.6 11.7 15.7 8 17 4.3 15.7 1.4 12.6 1.4 8.6V3.6Z" fill="#2f9e55" stroke="#dfffe6" stroke-width="1.4" stroke-linejoin="round"/><path d="M5 9.2 7.2 11.4 11.2 6.9" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+// [a player 10-16] the persistent "you pay N M€ less" sources (their rules text; the engine's get_card_discount): card -> [N, the tag
+// it applies to, or 'all' for every card you play]. One-time discounts (Indentured Workers, Eccentric Sponsor) are not listed
+const HUD_DISCOUNTS = {
+  'Anti-Gravity Technology': [2, 'all'], 'Earth Catapult': [2, 'all'], 'Research Outpost': [1, 'all'],
+  'Earth Office': [3, 'earth'], Teractor: [3, 'earth'], 'Space Station': [2, 'space'], 'Mass Converter': [2, 'space'],
+  'Quantum Extractor': [2, 'space'], Shuttles: [2, 'space'], 'Cheung Shing MARS': [2, 'building'],
+  'Valley Trust': [2, 'science'], Thorgate: [3, 'power'],
+};
+// [a player 10-16] the persistent "you pay N M€ less" sources (their rules text; the engine's get_card_discount): card -> [N, the tag
+// it applies to, or 'all' for every card you play]. One-time discounts (Indentured Workers, Eccentric Sponsor) are not listed
 
 export class AppHud {
   // rows: optional [{ html, play }] -- each row gets a "Play" button (the hint's moves, made through the normal flow)
@@ -16,6 +40,7 @@ export class AppHud {
     let hb = $('#hintbox');
     if (!hb) { hb = h('div', 'panel hintbox'); hb.id = 'hintbox'; $('#ui').appendChild(hb); hb.onclick = () => hb.remove(); }
     hb.innerHTML = `<b>${title}</b><div class="hb">${rows ? '' : body}</div><small>${esc(t('hint.footer'))}</small>`;
+    this.hintCloseBtn(hb);
     if (rows) {
       const box = hb.querySelector('.hb');
       rows.forEach((r) => {
@@ -27,6 +52,32 @@ export class AppHud {
     clearTimeout(this.hbT); this.hbT = setTimeout(() => hb.remove(), rows ? 20000 : 9000);
   }
 
+  // the hint box's explicit ✕ (a player: "tap anywhere to close" wasn't found); a tap in the box and the timeout still
+  // close it too. Shared with the replay's hint box (replay.js hintBox)
+  hintCloseBtn(hb) {
+    const x = h('button', 'hbclose', '✕');
+    x.type = 'button'; x.title = t('btn.close'); x.setAttribute('aria-label', t('btn.close'));
+    x.onclick = (e) => { e.stopPropagation(); clearTimeout(this.hbT); hb.remove(); };
+    hb.prepend(x);
+  }
+
+  // the hover tip of a piece of scenery (board3d.js skyHover: Soletta), styled like the hex tip; its
+  // card's localized name. null hides it
+  skyTip(name, x, y) {
+    let tip = $('#skytip');
+    if (!name) { if (tip) tip.style.display = 'none'; return; }
+    if (!tip) { tip = h('div', 'panel'); tip.id = 'skytip'; tip.style.cssText = 'position:absolute;pointer-events:none;padding:6px 9px;font-size:12px;z-index:45;max-width:280px'; $('#ui').appendChild(tip); }
+    const card = this.db?.byName.get(name);
+    tip.innerHTML = `<b>${esc(card ? cardName(card) : name)}</b>`;
+    tip.style.display = 'block';
+    tip.style.left = Math.min(innerWidth - 160, x + 14) + 'px';
+    tip.style.top = (y + 14) + 'px';
+  }
+  // the seats in display order: you first, then the others in seat order (standings, hover texts)
+  seatsYouFirst() {
+    const v = this.view, n = v?.players?.length || 2, me = v?.human ?? 0;
+    return [me, ...Array.from({ length: n }, (_, i) => i).filter((i) => i !== me)];
+  }
   toast(msg, color) {
     const t = $('#toast');
     t.textContent = msg; t.style.color = color || '#fff';
@@ -38,6 +89,7 @@ export class AppHud {
     const v = this.view;
     if (!v) return;
     $('#gen').textContent = v.gen;
+    $('#gen-ph').textContent = t('top.genN', { n: v.gen });   // (phones: "Gen 7" -- a bare number didn't read as the generation: user)
     this.renderTracks(v);
     $('#deckn').textContent = v.deck;
     $('#discn').textContent = `/ ${v.discard}`;
@@ -58,8 +110,15 @@ export class AppHud {
         const c = h('div', 'c');
         c.dataset.v = val;
         c.style.setProperty('--k', k);
+        if (TRACK_RAMP[sel]) c.style.setProperty('--tc', rampAt(TRACK_RAMP[sel], k / (vals.length - 1)));
         const b = bonus[val];
         if (b) { const i = b.ocean ? h('span', 'bn ocean') : h('img', 'bn' + (b.prod ? ' prod' : '')); if (!b.ocean) i.src = b.img; c.appendChild(i); c.classList.add('bonus'); }
+        // the phone columns' bonus badge (app.css .gside .bb; hidden elsewhere): the reward's icon + "+1" beside the step,
+        // joined to it, dimmed and ticked once the track is past it; a tap names it (touch screens have no tooltip)
+        if (b) {
+          c.appendChild(h('span', 'bb' + (b.prod ? ' prod' : b.ocean ? ' ocean' : ''), `${b.ocean ? '<i></i>' : `<img src="${b.img}" alt="">`}<b>+1</b>`));
+          c.onclick = () => this.toast(c.title);
+        }
         if (label && label(val)) { c.classList.add('major'); c.dataset.l = label(val); }
         const what = sel === '#t-temp' ? val + ' °C' : sel === '#t-oxy' ? val + ' % O₂' : t('track.ocean', { n: val });
         c.title = b ? t('track.bonus', { what, bonus: t(b.t) }) : what;
@@ -67,10 +126,27 @@ export class AppHud {
       });
     };
     const temps = []; for (let t = -28; t <= 8; t += 2) temps.push(t);
-    mk('#t-temp', temps, { [-24]: { img: 'assets/res/heat.png', prod: 1, t: 'track.heatProd' }, [-20]: { img: 'assets/res/heat.png', prod: 1, t: 'track.heatProd' }, 0: { ocean: 1, t: 'track.placeOcean' } }, (x) => (x % 10 === 0 || x === 8 ? (x > 0 ? '+' : '') + x : ''));
+    mk('#t-temp', temps, { [-24]: { img: asset('res/heat.png'), prod: 1, t: 'track.heatProd' }, [-20]: { img: asset('res/heat.png'), prod: 1, t: 'track.heatProd' }, 0: { ocean: 1, t: 'track.placeOcean' } }, (x) => (x % 10 === 0 || x === 8 ? (x > 0 ? '+' : '') + x : ''));
     const oxy = []; for (let o = 1; o <= 14; o++) oxy.push(o);
-    mk('#t-oxy', oxy, { 8: { img: 'assets/temperature.png', t: 'track.raiseTemp' } }, (o) => (o % 2 === 0 ? String(o) : ''));
+    mk('#t-oxy', oxy, { 8: { img: asset('temperature.png'), t: 'track.raiseTemp' } }, (o) => (o % 2 === 0 ? String(o) : ''));
     mk('#t-ocean', [1, 2, 3, 4, 5, 6, 7, 8, 9], {}, null);
+  }
+  // phones held upright: the global parameters leave the top bar for two slim columns either side of the board, as
+  // on the printed board -- oxygen (+ the ocean count) up the left, the thermometer up the right. The same track
+  // elements are moved (not copied), so renderTracks / the bump animations keep working; layout() places the columns
+  placeTracks(on) {
+    let L = $('#gside-l'), R = $('#gside-r');
+    if (!L) {
+      if (!on) return null;
+      L = h('div', 'gside'); L.id = 'gside-l';
+      R = h('div', 'gside'); R.id = 'gside-r';
+      $('#top').after(L, R);
+    }
+    const oxy = $('#t-oxy');
+    if (on && oxy.parentNode !== L) { L.append(oxy, $('#t-ocean')); R.append($('#t-temp')); }
+    if (!on && oxy.parentNode === L) $('#top .deck').before($('#t-temp'), oxy, $('#t-ocean'));
+    L.classList.toggle('hidden', !on); R.classList.toggle('hidden', !on);
+    return on ? { L, R } : null;
   }
   renderTracks(v) {
     this.buildTracks();
@@ -93,9 +169,14 @@ export class AppHud {
   }
 
   renderPlayers() {
+    this.hidePop?.();
+    this.pbPops = new Map();                           // (a chip's popover text, by id: bindPop)
+    const pop = (html) => { const id = this.pbPops.size; this.pbPops.set(id, html); return id; };
     const v = this.view, box = $('#players');
+    // the panels are rebuilt; the feed below them is NOT touched: taking it out of the page and back in restarted
+    // every entry's fade-in and lost its scroll, so the whole log flickered on each update (a player's report)
     const feed = $('#feed');
-    box.innerHTML = '';
+    for (const old of [...box.children]) if (old !== feed) old.remove();
     // the human first
     const order = [v.human, ...v.players.map((p) => p.id).filter((i) => i !== v.human)];
     for (const pid of order) {
@@ -108,50 +189,128 @@ export class AppHud {
       if (active) el.classList.add('active');
       if (passed && v.phase === 2) el.classList.add('passed');
       const corp = p.corp >= 0 ? this.db.lname(p.corp) : t('pb.choosing');
-      const first = v.first === pid ? `<span class="badge first" title="${esc(t('pb.firstTitle'))}"><img src="assets/first-player.png" alt="">${esc(t('pb.first'))}</span>` : '';
+      const first = v.first === pid ? `<span class="badge first" title="${esc(t('pb.firstTitle'))}"><img src="${asset('first-player.png')}" alt="">${esc(t('pb.first'))}</span>` : '';
       // only what is this player's own (whose action, who passed) -- the game phase is in the status bar
       let state = '';
       if (v.phase === 2 && passed) state = `<span class="badge st">${esc(t('pb.passed'))}</span>`;
       else if (v.phase === 2 && active) state = `<span class="badge st on" title="${esc(t('pb.actionOf', { n: v.an + 1 }))}">●${v.an + 1}/2</span>`;
-      else if (v.phase === 4 && active) state = `<span class="badge st on" title="${esc(t('pb.finalGreeneryOn'))}">●<img class="hx" src="assets/tiles/greenery.png" alt=""></span>`;
+      else if (v.phase === 4 && active) state = `<span class="badge st on" title="${esc(t('pb.finalGreeneryOn'))}">●<img class="hx" src="${asset('tiles/greenery.png')}" alt=""></span>`;
+      // Protected Habitats in play: a shield on the plants cell -- its owner's plants, animals and microbes can't be
+      // removed by opponents (a player). A tap names it (touch screens have no tooltip)
+      const guard = this.protectedText(pid);
       const res = p.res.map((x, r) => {
         const pr = p.prod[r];
         const extra = r === 1 ? ` <b>×${p.steelv}</b>` : r === 2 ? ` <b>×${p.tiv}</b>` : '';
         const pm = this.prodMarks?.[pid + ':' + r], age = pm ? performance.now() - pm.t : Infinity;
         const mark = pm && pm.d && age >= 0 && age < PMARK_MS ? `<span class="pmark${pm.d < 0 ? ' neg' : ''}" style="animation-delay:${(-age).toFixed(0)}ms">${pm.d > 0 ? '+' : '−'}${Math.abs(pm.d)}</span>` : '';
-        return `<div class="rc" title="${esc(t('pb.resTitle', { res: resName(r), n: x, p: (pr >= 0 ? '+' : '') + pr }))}"><img src="assets/res/${RES[r]}.png" alt=""><span class="amt">${x}</span><span class="pr${pr < 0 ? ' neg' : ''}${mark ? ' pchg' : ''}"><span class="pbx">${pr >= 0 ? '+' : ''}${pr}</span>${extra}${mark}</span></div>`;
+        const tip = t('pb.resTitle', { res: resName(r), n: x, p: (pr >= 0 ? '+' : '') + pr }) + (r === 3 && guard ? '\n' + guard : '');
+        const shield = r === 3 && guard ? `<span class="shield" title="${esc(guard)}" role="img" aria-label="${esc(guard)}">${SHIELD_SVG}</span>` : '';
+        return `<div class="rc${shield ? ' guarded' : ''}" title="${esc(tip)}"><img src="${asset(`res/${RES[r]}.png`)}" alt="">${shield}<span class="amt">${x}</span><span class="pr${pr < 0 ? ' neg' : ''}${mark ? ' pchg' : ''}"><span class="pbx">${pr >= 0 ? '+' : ''}${pr}</span>${extra}${mark}</span></div>`;
       }).join('');
       // the event slot counts EVENTS PLAYED (what awards/milestones and players
       // read), not event tags; an event's other tags never count
       const tagN = (i) => (TAGS[i] === 'event' ? (p.events || []).length : p.tags[i]);
-      const tags = TAGS.map((g, i) => `<span class="tg${tagN(i) ? '' : ' zero'}" title="${esc(g === 'event' ? t('pb.eventsPlayed') : tagName(g))}"><img src="assets/tags/${g}.png" alt="">${tagN(i)}</span>`).join('');
+      // discounts: [card, N, tag|'all'] of the player's played cards (the corporation included), each card once
+      const discs = [...new Set(p.played)].map((c) => { const d = HUD_DISCOUNTS[this.db.name(c)]; return d ? [c, ...d] : null; }).filter(Boolean);
+      const discLines = (list) => list.map(([c, n]) => `<div class="pl"><span>${esc(cardName(this.db.get(c)))}</span><b>−${n} M€</b></div>`).join('');
+      const discOf = (tag) => discs.filter((d) => d[2] === tag), sumOf = (list) => list.reduce((a, d) => a + d[1], 0);
+      const allD = discOf('all');
+      const tags = TAGS.map((g, i) => {
+        const dl = discOf(g), dtip = dl.length ? pop(`<h4>${esc(t('pb.popDiscTag', { tag: tagName(g), n: sumOf(dl) }))}</h4>${discLines(dl)}`) : null;
+        return `<span class="tg${tagN(i) || dl.length ? '' : ' zero'}" ${dtip != null ? `data-pop="${dtip}" role="button" tabindex="0" aria-label="${esc(t('pb.popDiscTag', { tag: tagName(g), n: sumOf(dl) }))}"` : `title="${esc(g === 'event' ? t('pb.eventsPlayed') : tagName(g))}"`}><img src="${asset(`tags/${g}.png`)}" alt="">${tagN(i)}${dl.length ? `<span class="dsc">−${sumOf(dl)}</span>` : ''}</span>`;
+      }).join('');
       const cardsInHand = p.hand.length;
+      // at a glance, for both seats (a player): card actions not used yet this generation (the same cards as the
+      // player's own action buttons), and each card's resource pile -- the card named in the tooltip
+      const actCards = [...new Set([...(p.corp >= 0 && this.db.get(p.corp)?.nact ? [p.corp] : []), ...p.played.filter((c) => (this.db.get(c)?.actions || []).length || this.db.get(c)?.nact)])];
+      const actsLeft = actCards.filter((c) => !p.act.includes(c)).length;
+      // hover (a tap on a phone) a chip for the detail, one window each (a player): every action card and whether it was used
+      // this generation; every card holding a resource; the discount cards played
+      const actLines = actCards.map((c) => `<div class="pl${p.act.includes(c) ? ' used' : ''}"><span>${esc(cardName(this.db.get(c)))}</span><b>${esc(t(p.act.includes(c) ? 'pb.popUsed' : 'pb.popReady'))}</b></div>`).join('');
+      const actsChip = actCards.length ? `<span class="fc acts${actsLeft ? '' : ' none'}" data-pop="${pop(`<h4>${esc(t('pb.actsLeft', { n: actsLeft, of: actCards.length }))}</h4>${actLines}`)}" role="button" tabindex="0" aria-label="${esc(t('pb.actsLeft', { n: actsLeft, of: actCards.length }))}">⚡<b>${actsLeft}</b></span>` : '';
+      const handChip = `<span class="fc" ${allD.length ? `data-pop="${pop(`<h4>${esc(t('pb.popDiscAll', { n: sumOf(allD) }))}</h4>${discLines(allD)}`)}" role="button" tabindex="0" aria-label="${esc(t('pb.inHand'))}"` : `title="${esc(t('pb.inHand'))}"`}><img src="${asset('res/card.png')}" alt=""><b>${cardsInHand}</b>${allD.length ? `<span class="dsc">−${sumOf(allD)}</span>` : ''}</span>`;
+      const pileList = Object.entries(p.cres || {}).map(([id, n]) => [+id, n]).filter(([id, n]) => n > 0 && CARD_RES_ICON[this.db.get(id)?.res]);
+      const pileKinds = {};                            // a window per resource kind: every card holding that kind, with its count
+      for (const [id, n] of pileList) { const r = CARD_RES_ICON[this.db.get(id).res]; (pileKinds[r] ||= []).push([id, n]); }
+      const pileId = {};
+      for (const [r, list] of Object.entries(pileKinds)) { const tot = list.reduce((a, [, n]) => a + n, 0); pileId[r] = pop(`<h4>${esc(`${tot} ${cresName(r === 'wild' ? 'resource' : r, tot)}`)}</h4>${list.map(([id, n]) => `<div class="pl"><span>${esc(cardName(this.db.get(id)))}</span><b>${n}</b></div>`).join('')}`); }
+      const piles = pileList.map(([id, n]) => { const r = CARD_RES_ICON[this.db.get(id).res]; return `<span class="pile" data-pop="${pileId[r]}" role="button" tabindex="0" aria-label="${esc(`${cardName(this.db.get(id))}: ${n} ${cresName(r === 'wild' ? 'resource' : r, n)}`)}"><img src="${asset(`res/${r}.png`)}" alt=""><b>${n}</b></span>`; }).join('');
       el.innerHTML = `
         <div class="hd"><span class="nm" style="color:${PCOL[pid]}">${esc(this.pname(pid))}</span>${first}<span class="corp" title="${esc(corp)}">${esc(corp)}</span>
-          <span class="badge tr" title="${esc(t('pb.trTitle'))}"><img src="assets/res/tr.png" alt="">${esc(t('pb.tr', { n: p.tr }))}</span><span class="badge vp" title="${esc(t('pb.vpTitle'))}">${esc(t('pb.vp', { n: p.vp.total }))}</span>${state}</div>
+          <span class="badge tr" title="${esc(t('pb.trTitle'))}"><img src="${asset('res/tr.png')}" alt="">${esc(t('pb.tr', { n: p.tr }))}</span><span class="badge vp" title="${esc(t('pb.vpTitle'))}">${esc(t('pb.vp', { n: p.vp.total }))}</span>${state}</div>
         <div class="res">${res}</div>
         <div class="tags">${tags}</div>
-        <div class="foot"><span class="fc" title="${esc(t('pb.inHand'))}"><img src="assets/res/card.png" alt=""><b>${cardsInHand}</b></span><span class="fc" title="${esc(t('pb.played'))}"><span class="played-ico"></span><b>${p.played.filter((c) => c !== p.corp).length + p.events.length}</b></span><span class="fc" title="${esc(t('pb.cities'))}"><img class="hx" src="assets/tiles/city.png" alt=""><b>${p.cities}</b></span><span class="fc" title="${esc(t('pb.greeneries'))}"><img class="hx" src="assets/tiles/greenery.png" alt=""><b>${p.greens}</b></span><span class="peek">${esc(t(matchMedia('(pointer:coarse)').matches ? 'pb.peekTap' : 'pb.peekHover'))}</span></div>`;
+        <div class="foot">${handChip}<span class="fc" title="${esc(t('pb.cities'))}"><img class="hx" src="${asset('tiles/city.png')}" alt=""><b>${p.cities}</b></span><span class="fc" title="${esc(t('pb.greeneries'))}"><img class="hx" src="${asset('tiles/greenery.png')}" alt=""><b>${p.greens}</b></span>${actsChip}</div>${piles ? `<div class="piles">${piles}</div>` : ''}`;
+      const sh = el.querySelector('.rc .shield');
+      if (sh) sh.addEventListener('click', (e) => { e.stopPropagation(); this.toast(guard, '#9be7a8'); });   // (not the board's tableau toggle)
       this.uiFx.panel(el, pid, p);
+      this.bindPop(el);
       this.bindPeek(el, pid);
-      box.appendChild(el);
+      box.insertBefore(el, feed);                    // (null: at the end)
     }
-    if (feed) box.appendChild(feed);
+    if (feed && feed.parentNode !== box) box.appendChild(feed);
   }
+
+  // Protected Habitats (its rule: "Opponents may not remove your plants, animals or microbes"): the line said about
+  // player pid if they have it in play, else ''. (During setup app.js mask() empties the opponent's tableau: no shield)
+  protectedText(pid) {
+    const ph = this.db.byName.get('Protected Habitats'), p = this.view.players[pid];
+    if (!ph || !p || !p.played.includes(ph.id)) return '';
+    return pid === this.view.human ? t('pb.protected', { card: this.db.lname(ph.id) }) : t('pb.protectedOf', { card: this.db.lname(ph.id), who: this.pname(pid) });
+  }
+
+  // [a player 10-16] a chip's window (data-pop = its id in this.pbPops): hover on a mouse, a tap on a touch screen (tap again or
+  // anywhere else to close); the press never reaches the panel's own handler, so it does not open the tableau
+  bindPop(el) {
+    el.addEventListener('mouseover', (e) => { const c = e.target.closest?.('[data-pop]'); if (c && el.contains(c) && !this.popTouch) this.showPop(c); });
+    el.addEventListener('mouseout', (e) => { const c = e.target.closest?.('[data-pop]'); if (c && !c.contains(e.relatedTarget) && !this.popTouch) this.hidePop(); });
+    el.addEventListener('click', (e) => {
+      const c = e.target.closest?.('[data-pop]');
+      if (!c || !el.contains(c)) return;
+      e.stopPropagation();
+      if (this.popChip === c && this.popTouch) { this.hidePop(); return; }
+      this.popTouch = e.detail === 0 || e.pointerType === 'touch' || matchMedia('(pointer: coarse)').matches;
+      this.showPop(c);
+    }, true);
+    el.addEventListener('keydown', (e) => { const c = e.target.closest?.('[data-pop]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this.popTouch = true; this.popChip === c ? this.hidePop() : this.showPop(c); } });
+  }
+  showPop(chip) {
+    const html = this.pbPops?.get(+chip.dataset.pop);
+    if (!html) return;
+    let box = $('#pbpop');
+    if (!box) {
+      box = h('div', 'pbpop'); box.id = 'pbpop'; box.setAttribute('role', 'tooltip');
+      document.body.appendChild(box);
+      document.addEventListener('pointerdown', (e) => { if (this.popTouch && !e.target.closest?.('[data-pop], #pbpop')) this.hidePop(); }, true);
+    }
+    box.innerHTML = html; box.style.display = 'block'; this.popChip = chip;
+    const r = chip.getBoundingClientRect(), w = box.offsetWidth, hh = box.offsetHeight;
+    let x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8), y = r.bottom + 6;
+    if (y + hh > innerHeight - 8) y = Math.max(8, r.top - hh - 6);
+    box.style.left = `${x}px`; box.style.top = `${y}px`;
+  }
+  hidePop() { const b = $('#pbpop'); if (b) b.style.display = 'none'; this.popChip = null; this.popTouch = false; }
 
   bindPeek(el, pid) {
-    let t = null;
-    el.addEventListener('mouseenter', (e) => { if (e.pointerType === 'touch') return; t = setTimeout(() => this.showTableau(pid), 250); });
-    el.addEventListener('mouseleave', () => { clearTimeout(t); setTimeout(() => { if (!$('#tableau:hover')) this.hideTableau(); }, 120); });
-    el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') t = setTimeout(() => this.showTableau(pid), 320); });
+    let t = null, touchAt = -1e9;
+    // (a tap also sends the compatibility mouse events, mouseenter among them -- a MouseEvent: no pointerType -- so a tap on
+    // the Protected Habitats shield opened the tableau a beat after its toast: a mouse-over right after a touch is no hover)
+    el.addEventListener('mouseenter', (e) => { if (e.pointerType === 'touch' || performance.now() - touchAt < 1000) return; t = setTimeout(() => { if (!el.querySelector('[data-pop]:hover')) this.showTableau(pid, false); }, 250); });
+    el.addEventListener('mouseover', (e) => { if (e.target.closest?.('[data-pop]')) clearTimeout(t); });   // (a chip's own window, not the tableau: bindPop)
+    el.addEventListener('mouseleave', () => { clearTimeout(t); setTimeout(() => { if (!$('#tableau:hover') && !$('#tableau').classList.contains('over')) this.hideTableau(); }, 120); });
+    el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') { touchAt = performance.now(); if (e.target.closest?.('[data-pop]')) return; t = setTimeout(() => this.showTableau(pid, false), 320); } });
     el.addEventListener('pointerup', () => clearTimeout(t));
     el.addEventListener('pointercancel', () => clearTimeout(t));
-    el.addEventListener('click', () => { this.audio.tick(); this.tableauPid === pid && !$('#tableau').classList.contains('hidden') ? this.hideTableau() : this.showTableau(pid); });
+    el.addEventListener('click', () => { this.audio.tick(); this.tableauPid === pid && !$('#tableau').classList.contains('hidden') ? this.hideTableau() : this.showTableau(pid, false); });
   }
 
-  showTableau(pid) {
+  // over: true = opened from a dialog (the draft / research pick: dialogs.js tableauPeeks) -- drawn OVER the dialog,
+  // which stays as it is underneath, and closed only by the ✕, Esc or a press outside (no close on mouse-out);
+  // false = from a player board; left out (a redraw: the view switch, a language change) = as it was
+  showTableau(pid, over) {
     const p = this.view.players[pid], tb = $('#tableau');
     this.tableauPid = pid;
+    if (over != null) tb.classList.toggle('over', !!over);
     tb.innerHTML = '';
     // an explicit close: a press inside the panel never closes it (on phones that press is how you scroll it)
     const x = tb.appendChild(h('button', 'tbclose', '✕'));
@@ -178,14 +337,14 @@ export class AppHud {
     tb.appendChild(h('div', 'vpb', ['tr', 'cards', 'green', 'city', 'ms', 'aw'].map((k) => `<span>${esc(t('vp.' + k))}: <b>${esc(t('pb.vp', { n: vp[k] }))}</b></span>`).join('')));
     // the player's tags in play (phones hide them on the boards): the board's own tag row
     const tagN = (i) => (TAGS[i] === 'event' ? (p.events || []).length : p.tags[i]);
-    tb.appendChild(h('div', 'tags tbtags', TAGS.map((g, i) => `<span class="tg${tagN(i) ? '' : ' zero'}" title="${esc(g === 'event' ? t('pb.eventsPlayed') : tagName(g))}"><img src="assets/tags/${g}.png" alt="">${tagN(i)}</span>`).join('')));
+    tb.appendChild(h('div', 'tags tbtags', TAGS.map((g, i) => `<span class="tg${tagN(i) ? '' : ' zero'}" title="${esc(g === 'event' ? t('pb.eventsPlayed') : tagName(g))}"><img src="${asset(`tags/${g}.png`)}" alt="">${tagN(i)}</span>`).join('')));
     const resOf = (c) => p.cres[c.id] ?? (c.res >= 0 && c.res != null && c.type === 2 ? 0 : undefined);
     const cardOf = (id) => { const c = this.db.get(id); return cardEl(c, { resCount: resOf(c), used: p.act.includes(id), vpNow: p.cvp?.[id], onClick: (card) => this.zoomCard(card) }); };
     // Names: one line per card -- its colour, name, tags, resources on it, printed VP, "used"
     const nameRow = (id) => {
       const c = this.db.get(id), res = resOf(c), r = h('div', `tbn t${c.type}`);
-      r.innerHTML = `<span class="nm">${esc(cardName(c))}</span><span class="ntags">${(c.tags || []).map((g) => `<img src="assets/tags/${TAGS[g]}.png" alt="" title="${esc(tagName(TAGS[g]))}">`).join('')}</span>`
-        + (res != null ? `<span class="nres"><img src="assets/res/${CARD_RES_ICON[c.res] || 'wild'}.png" alt="">${res}</span>` : '')
+      r.innerHTML = `<span class="nm">${esc(cardName(c))}</span><span class="ntags">${cardTags(c).map((g) => `<img src="${asset(`tags/${TAGS[g]}.png`)}" alt="" title="${esc(tagName(TAGS[g]))}">`).join('')}</span>`
+        + (res != null ? `<span class="nres"><img src="${asset(`res/${CARD_RES_ICON[c.res] || 'wild'}.png`)}" alt="">${res}</span>` : '')
         + (c.hasvp && c.vp ? `<span class="nvp" title="${esc(t('card.vp'))}">${c.vp}</span>` : p.cvp?.[id] != null ? `<span class="nvp" title="${esc(t('card.vp'))}">${p.cvp[id]}</span>` : '')
         + (p.act.includes(id) ? `<span class="nused">${esc(t('card.used'))}</span>` : '');
       r.title = cardName(c) === c.name ? c.name : `${cardName(c)} · ${c.name}`;
@@ -232,8 +391,10 @@ export class AppHud {
     sect(t('tab.red'), p.events, { row: true, color: '#ff8a7a' });
     if (pid === this.view.human && p.hand.length) sect(t('tab.hand'), p.hand);
     if (!tb.querySelector('.grid, .stk, .tbn')) tb.appendChild(h('div', 'sect', t('tab.none')));
+    // Protected Habitats: its owner's animal / microbe counts get the plants' shield too (app.css #tableau.guarded)
+    tb.classList.toggle('guarded', !!this.protectedText(pid));
     tb.classList.remove('hidden');
-    tb.onmouseleave = (e) => { if (e.buttons) return; this.hideTableau(); };   // (not while dragging a row's scrollbar)
+    tb.onmouseleave = (e) => { if (e.buttons || tb.classList.contains('over')) return; this.hideTableau(); };   // (not while dragging a row's scrollbar)
     // a mouse wheel scrolls a card row sideways (otherwise only trackpads / shift+wheel can)
     tb.querySelectorAll('.grid.row').forEach((row) => row.addEventListener('wheel', (e) => {
       if (row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
@@ -244,7 +405,7 @@ export class AppHud {
     if (!this.tableauOutside) {
       this.tableauOutside = (e) => {
         if ($('#tableau').classList.contains('hidden')) return;
-        if (e.target.closest('#tableau') || e.target.closest('.pb') || e.target.closest('#zoom, .zoom')) return;
+        if (e.target.closest('#tableau') || e.target.closest('.pb') || e.target.closest('#zoom, .zoom') || e.target.closest('.tbpeek')) return;   // (.tbpeek: a dialog's tableau button toggles it itself)
         this.hideTableau();
       };
       document.addEventListener('pointerdown', this.tableauOutside, true);
@@ -289,13 +450,13 @@ export class AppHud {
     const tb = $('#turnbox');
     const pk = v.pending.kind;
     let who, sub = '';
-    if (pk === D.OVER) { who = esc(t('turn.gameOver')); sub = esc(v.winner === v.human ? t('turn.youWin') : t('turn.wins', { who: this.pname(v.winner) })); }
+    if (pk === D.OVER) { who = esc(t('turn.gameOver')); sub = esc(v.tie ? (tiedIds(v).includes(v.human) ? t('turn.draw') : t('turn.wins', { who: tj(tiedIds(v).map((i) => this.pname(i))) })) : v.winner === v.human ? t('turn.youWin') : t('turn.wins', { who: this.pname(v.winner) })); }
     else if (this.awaitingConfirm) { who = esc(t(this.confirmWhat === 'preludes' ? 'turn.confirmPre' : 'turn.confirm')); sub = esc(t('turn.confirmSub')); }
     else if (v.pending.player === v.human) { who = '<span style="color:' + PCOL[v.human] + '">' + esc(t('turn.yours')) + '</span>'; sub = this.decisionText(); }
     else { who = `<span style="color:${PCOL[v.pending.player] || '#fff'}">${esc(this.pname(v.pending.player))}</span>`; sub = esc(t(this.botThinking ? 'turn.thinking' : 'turn.toMove')); }
     tb.innerHTML = `<div class="who">${who}</div><div class="sub">${sub}</div><div class="row"></div>`;
     const row = tb.querySelector('.row');
-    const btn = (label, key, cls = 'ghost') => { if (!ent.has(key)) return; const b = h('button', cls, label); b.onclick = () => this.startFlow(key); row.appendChild(b); };
+    const btn = (label, key, cls = 'ghost') => { if (!ent.has(key)) return; const b = h('button', cls, label); b.dataset.k = key; b.onclick = () => this.startFlow(key); row.appendChild(b); };
     btn(esc(t('act.plants')), 'plants');
     btn(esc(t('act.heat')), 'heat');
     btn(esc(t('act.endTurn')), 'end');
@@ -311,7 +472,7 @@ export class AppHud {
       const key = i === 0 ? null : 'sp:' + i;
       const enabled = i === 0 ? [...ent.keys()].some((k) => k.startsWith('sell:')) : ent.has(key);
       const b = h('button', 'abtn', `<span class="nm">${esc(spName(i))}<span class="prog">${esc(t(`sp.${i}.what`))}</span></span><span class="cost">${typeof sp.cost === 'number' ? sp.cost + ' M€' : esc(t('sp.0.cost'))}</span>`);
-      b.disabled = !enabled;
+      b.disabled = !enabled; b.dataset.k = 'sp:' + i;   // (data-k: what the tutorial points at)
       b.onclick = () => (i === 0 ? this.sellFlow() : this.startFlow(key));
       sps.appendChild(b);
     });
@@ -324,9 +485,9 @@ export class AppHud {
       const used = me.act.includes(c);
       // cards that collect resources show how many they hold (GHG Bacteria, Regolith Eaters, NRB, Psychrophiles...)
       const RICON = { 6: 'animal', 8: 'microbe', 9: 'science', 10: 'floater', 7: 'wild' };
-      const held = card.res != null && card.res >= 0 && RICON[card.res] ? `<span class="resbadge" title="${esc(t('blue.onCard', { n: me.cres[c] ?? 0 }))}"><img src="assets/res/${RICON[card.res]}.png" alt="">${me.cres[c] ?? 0}</span>` : '';
+      const held = card.res != null && card.res >= 0 && RICON[card.res] ? `<span class="resbadge" title="${esc(t('blue.onCard', { n: me.cres[c] ?? 0 }))}"><img src="${asset(`res/${RICON[card.res]}.png`)}" alt="">${me.cres[c] ?? 0}</span>` : '';
       const b = h('button', 'abtn', `<span class="nm">${esc(cardName(card))}<span class="prog">${esc(cardActions(card)[0] || t('blue.action'))}</span></span>${held}<span class="cost">${used ? esc(t('blue.used')) : ''}</span>`);
-      b.disabled = !ent.has('blue:' + c);
+      b.disabled = !ent.has('blue:' + c); b.dataset.k = 'blue:' + c;
       b.onclick = () => this.startFlow('blue:' + c);
       blues.appendChild(b);
     }
@@ -341,33 +502,41 @@ export class AppHud {
       b.onclick = () => { this.audio.tick(); onclick(); }; into.appendChild(b); return b;
     };
     const inAction = pk === D.ACTION || pk === D.FG;
-    if (ent.has('plants')) chip(esc(t('chip.plants', { n: this.db.name(me.corp) === 'EcoLine' ? 7 : 8 })), true, () => this.startFlow('plants'));
-    if (ent.has('heat')) chip(esc(t('chip.heat')), true, () => this.startFlow('heat'));
+    if (ent.has('plants')) chip(esc(t('chip.plants', { n: this.db.name(me.corp) === 'EcoLine' ? 7 : 8 })), true, () => this.startFlow('plants')).dataset.k = 'plants';
+    if (ent.has('heat')) chip(esc(t('chip.heat')), true, () => this.startFlow('heat')).dataset.k = 'heat';
     if (pk !== D.OVER) for (const c of actCards) {
       if (me.act.includes(c)) continue;
       const card = this.db.get(c);
-      chip(`⚡ ${esc(cardName(card))}`, ent.has('blue:' + c), () => this.startFlow('blue:' + c), 'ghost cact', cardActions(card)[0] || t('blue.action'));
+      chip(`⚡ ${esc(cardName(card))}`, ent.has('blue:' + c), () => this.startFlow('blue:' + c), 'ghost cact', cardActions(card)[0] || t('blue.action')).dataset.k = 'blue:' + c;
     }
     // the standard projects and the turn enders, while it is anyone's action phase
+    let spMenu = null;
     if (inAction) {
-      SP.forEach((sp, i) => {
+      const spItems = SP.map((sp, i) => {
         const key = i === 0 ? null : 'sp:' + i;
         const enabled = i === 0 ? [...ent.keys()].some((k) => k.startsWith('sell:')) : ent.has(key);
-        chip(`${esc(spName(i))}${typeof sp.cost === 'number' ? ` <span class="cost">${sp.cost}</span>` : ''}`, enabled, () => (i === 0 ? this.sellFlow() : this.startFlow(key)), 'ghost cact sp', t(`sp.${i}.what`), spRow);
+        return { i, sp, enabled, go: () => (i === 0 ? this.sellFlow() : this.startFlow(key)) };
       });
-      // milestones you can claim right now (only those), on the card actions' row: one row fewer to read
+      // one chip that opens a picker of the six (phones first: the milestones / awards chips then fit without scrolling;
+      // then everywhere -- user: a row of six was a lot to read)
+      spMenu = chip(`${esc(t('panel.sp'))} ▸`, spItems.some((x) => x.enabled), () => (this.spPickItems ? this.closeSpPick() : this.openSpPick(spMenu, spItems)), 'ghost cact sp spmenu', t('panel.sp'), spRow);
+      if (this.spPickItems && !spMenu.disabled) this.openSpPick(spMenu, spItems);   // (re-rendered while open: refresh it)
+      // milestones you can claim right now (only those), on the card actions' row: one row fewer to read -- FIRST in it, the
+      // left end being the one in view (owner 10-16: they came after every card action, often off the screen's edge)
       v.ms.forEach((m, i) => {
         const key = 'ms:' + (v.map * 5 + i);
-        if (ent.has(key)) chip(`🏆 ${esc(maName(m.name))} <span class="cost">8</span>`, true, () => this.startFlow(key), 'ghost cact ms', t('chip.claimTitle', { ms: maName(m.name) }), strip);
+        if (ent.has(key)) chip(`🏆 ${esc(maName(m.name))} <span class="cost">8</span>`, true, () => this.startFlow(key), 'ghost cact ms', t('chip.claimTitle', { ms: maName(m.name) }), strip).dataset.k = key;
       });
-      if (ent.has('end')) chip(esc(t('act.endTurn')), true, () => this.startFlow('end'), 'ghost cact turn', '', endRow);
-      if (ent.has('pass')) chip(esc(t(pk === D.FG ? 'act.done' : 'act.passGenShort')), true, () => this.startFlow('pass'), 'ghost cact turn', t('act.passTitle'), endRow);
+      strip.prepend(...strip.querySelectorAll('button.ms'));
+      if (ent.has('end')) chip(esc(t('act.endTurn')), true, () => this.startFlow('end'), 'ghost cact turn', '', endRow).dataset.k = 'end';
+      if (ent.has('pass')) chip(esc(t(pk === D.FG ? 'act.done' : 'act.passGenShort')), true, () => this.startFlow('pass'), 'ghost cact turn', t('act.passTitle'), endRow).dataset.k = 'pass';
     }
-    // phones: milestones and awards live in the Actions drawer, which isn't obvious -- a chip for each at the end of
-    // the standard projects row opens the drawer at that section (also outside the action phase: the draft, research)
-    if (pk !== D.OVER && matchMedia(PHONE_DRAWER).matches) {
-      for (const [k, sel, icon] of [['panel.ms', '#ms-blk', '🏆'], ['panel.aw', '#aw-blk', '🏅']]) chip(`${icon} ${esc(t(k))} ▸`, true, () => this.openDrawerAt(sel), 'ghost cact drawerlink', '', spRow);
-    }
+    if (!spMenu || spMenu.disabled) this.closeSpPick();
+    // phones: milestones and awards live in the Actions drawer, which isn't obvious -- ONE chip at the end of the
+    // standard projects row opens the drawer at them (also outside the action phase: the draft, research). A chip for
+    // each looked like two buttons doing the same thing: the drawer usually shows both sections at once (a player)
+    if (pk !== D.OVER && matchMedia(PHONE_DRAWER).matches)
+      chip(`🏆 ${esc(t('panel.ms'))} · 🏅 ${esc(t('panel.aw'))} ▸`, true, () => this.openDrawerAt('#ms-blk'), 'ghost cact drawerlink', '', spRow);
     strip.classList.toggle('hidden', !strip.children.length);
     spRow.classList.toggle('hidden', !spRow.children.length);
     msRow.classList.toggle('hidden', !msRow.children.length);
@@ -383,15 +552,20 @@ export class AppHud {
     const mss = $('#mss'); mss.innerHTML = '';
     v.ms.forEach((m, i) => {
       const key = 'ms:' + (v.map * 5 + i);
-      const vals = m.v.map((x, p) => `<span style="color:${PCOL[p]}" class="${x >= m.thr ? 'lead' : ''}">${x}</span>`).join('');
+      // (you first, then the others -- seat order put "you" left in some games and right in others: a player)
+      const vals = this.seatsYouFirst().map((p) => [m.v[p], p]).map(([x, p]) => `<span style="color:${PCOL[p]}" class="${x >= m.thr ? 'lead' : ''}">${x}</span>`).join('');
       const b = h('button', 'abtn' + (m.owner >= 0 ? ' claimed' : ''), `<span class="nm">${esc(maName(m.name))}<span class="prog">${esc(critName(m.crit))} ≥ ${m.thr}</span></span><span class="mini">${vals}</span>`);
+      b.dataset.k = key;
       if (m.owner >= 0) b.style.setProperty('--oc', PCOL[m.owner]);
       // the full text (the row truncates it): name, criterion, everyone's count, status -- a tooltip, and a tap on
       // one you can't claim shows it (touch screens have no hover; a disabled button shows no tooltip everywhere)
-      const full = `${maName(m.name)} — ${critName(m.crit)} ≥ ${m.thr}\n${m.v.map((x, p) => `${this.pname(p)}: ${x}`).join(' · ')}\n`
+      const full = `${maName(m.name)} — ${critName(m.crit)} ≥ ${m.thr}\n${this.seatsYouFirst().map((p) => `${this.pname(p)}: ${m.v[p]}`).join(' · ')}\n`
         + (m.owner >= 0 ? t('ms.claimedBy', { who: this.pname(m.owner) }) : t(v.msn >= 3 ? 'ms.allClaimed' : 'ms.claimFor'));
       b.title = full;
       if (!ent.has(key)) b.classList.add('off');
+      // grey only what you can't claim: you don't meet it yet, or the three are claimed (owner 10-10: claimable ones read in
+      // white even off your turn, claimed ones in full too); a click still claims only when it's a legal move now
+      if (m.owner < 0 && !(m.v[v.human] >= m.thr && v.msn < 3)) b.classList.add('dim');
       b.onclick = () => (ent.has(key) ? this.startFlow(key) : this.toast(full.replace(/\n/g, ' · ')));
       mss.appendChild(b);
     });
@@ -404,16 +578,53 @@ export class AppHud {
     v.aw.forEach((w, i) => {
       const key = 'aw:' + (v.map * 5 + i);
       const best = Math.max(...w.v);
-      const vals = w.v.map((x, p) => `<span style="color:${PCOL[p]}" class="${x === best && best > 0 ? 'lead' : ''}">${x}</span>`).join('');
+      const vals = this.seatsYouFirst().map((p) => [w.v[p], p]).map(([x, p]) => `<span style="color:${PCOL[p]}" class="${x === best && best > 0 ? 'lead' : ''}">${x}</span>`).join('');
       const b = h('button', 'abtn' + (w.funder >= 0 ? ' claimed' : ''), `<span class="nm">${esc(maName(w.name))}<span class="prog">${esc(critName(w.crit))}</span></span><span class="mini">${vals}</span>`);
+      b.dataset.k = key;
       if (w.funder >= 0) b.style.setProperty('--oc', PCOL[w.funder]);
-      const full = `${maName(w.name)} — ${critName(w.crit)}\n${w.v.map((x, p) => `${this.pname(p)}: ${x}`).join(' · ')}\n`
+      const full = `${maName(w.name)} — ${critName(w.crit)}\n${this.seatsYouFirst().map((p) => `${this.pname(p)}: ${w.v[p]}`).join(' · ')}\n`
         + (w.funder >= 0 ? t('aw.fundedBy', { who: this.pname(w.funder) }) : t('aw.fundFor', { n: awCost }));
       b.title = full;
       if (!ent.has(key)) b.classList.add('off');
       b.onclick = () => (ent.has(key) ? this.startFlow(key) : this.toast(full.replace(/\n/g, ' · ')));
       aws.appendChild(b);
     });
+  }
+
+  // the standard projects picker above the "Standard projects ▸" chip; a pick starts the same flow as the side panel's
+  // buttons (sellFlow / startFlow). Closes on a pick, on Escape, or on a press outside it -- which does nothing else (eatPress)
+  openSpPick(anchor, items) {
+    let p = $('#sppick');
+    if (!p) {
+      p = h('div', 'panel sppick'); p.id = 'sppick'; $('#ui').appendChild(p);
+      this.spPickOut = (e) => { if (!e.target.closest?.('#sppick, .spmenu')) { this.closeSpPick(); this.eatPress(e); } };
+      this.spPickKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); this.closeSpPick(); } };
+      addEventListener('pointerdown', this.spPickOut, true);
+      addEventListener('keydown', this.spPickKey, true);
+    }
+    this.spPickItems = items;
+    anchor.classList.add('on');
+    p.innerHTML = `<div class="hd">${esc(t('panel.sp'))}</div>`;
+    for (const { i, sp, enabled, go } of items) {
+      const b = h('button', 'ghost spi', `<span class="nm">${esc(spName(i))}<small>${esc(t(`sp.${i}.what`))}</small></span><span class="cost">${typeof sp.cost === 'number' ? sp.cost + ' M€' : esc(t('sp.0.cost'))}</span>`);
+      b.dataset.sp = i; b.disabled = !enabled;
+      b.onclick = () => { this.audio.tick(); this.closeSpPick(); go(); };
+      p.appendChild(b);
+    }
+    // just above the chip, kept on screen
+    const r = anchor.getBoundingClientRect();
+    p.style.bottom = Math.max(8, innerHeight - r.top + 6) + 'px';
+    p.style.maxHeight = Math.max(120, r.top - 14) + 'px';
+    p.style.left = Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + 'px';
+  }
+
+  closeSpPick() {
+    if (!this.spPickItems && !$('#sppick')) return;
+    this.spPickItems = null;
+    $('#sppick')?.remove();
+    document.querySelectorAll('.spmenu.on').forEach((b) => b.classList.remove('on'));
+    removeEventListener('pointerdown', this.spPickOut, true);
+    removeEventListener('keydown', this.spPickKey, true);
   }
 
   decisionText() {
@@ -428,6 +639,34 @@ export class AppHud {
     $('#btn-confirm').classList.toggle('hidden', !this.awaitingConfirm);
     $('#btn-confirm').textContent = t(this.confirmWhat === 'preludes' ? 'btn.confirmPre' : 'btn.confirmTurn');
     $('#btn-hint').classList.toggle('hidden', !(this.myTurn() && (this.view.pending.kind === D.ACTION || this.view.pending.kind === D.FG)));
+  }
+
+  // the turn status in the top bar, short -- "Action 1 of 2", "Confirm your turn", "TFMBot to move", "Draft"... -- where
+  // "Terraforming complete" shows, which takes the spot once it's there (user: the long instruction is easy to work out,
+  // and the board keeps its room; a tap on it says it in full: chrome.js). The #status line over the board (app.css: hidden)
+  // still holds the long text. Called with every status change (app.js setStatus)
+  renderTopStatus(txt, busy) {
+    const el = $('#tstat-text'), v = this.view;
+    if (!el) return;
+    let s = txt;
+    if (v && this.botThinking) s = this.thinkText || t('status.thinking');
+    else if (v && !this.fatalMsg) {
+      if (v.pending.kind === D.OVER) s = t('turn.gameOver');
+      else if (this.awaitingConfirm) s = t(this.confirmWhat === 'preludes' ? 'turn.confirmPre' : 'turn.confirm');
+      else if (v.pending.player === v.human) s = this.shortDecision();
+      else s = t(this.botReady ? 'status.toMove' : 'status.botLoading', { who: this.pname(v.pending.player) });
+    }
+    el.textContent = s;
+    // (the dot: busy while the bot has the move -- from the state, not the caller: a bot move's log line is set as the
+    // status when its fly-by lands, by when it may be your move again)
+    $('#tstat').classList.toggle('think', v && !this.fatalMsg ? !!this.botThinking || (v.pending.kind !== D.OVER && v.pending.player !== v.human && !this.awaitingConfirm) : !!busy);
+  }
+  // the short name of the decision in front of you (the long one: decisionText)
+  shortDecision() {
+    const v = this.view, k = v.pending.kind;
+    if (k === D.ACTION) return t('pb.actionOf', { n: v.an + 1 }).replace(/^●\s*/, '');   // ("● action 1 of 2": app.css capitalizes it)
+    const key = { [D.SETUP]: 'pb.setup', [D.DRAFT]: 'pb.draft', [D.RESEARCH]: 'pb.research', [D.FG]: 'pb.finalGreenery' }[k];
+    return key ? t(key) : this.decisionText();
   }
 
   renderStatus() {
@@ -454,8 +693,22 @@ export class AppHud {
     // bottom behind the strip). A fixed band (not the live strip) so the globe doesn't jump per turn
     const g = gl.getBoundingClientRect(), ctlH = $('#turnctl .ctl')?.getBoundingClientRect().height || 40;
     const band = innerHeight <= 500 ? 0 : portrait ? 4 + ctlH + 36 : 14 + ctlH + 44;
+    // (the boards' bottom edge, for what sits just under them on phones held upright: app.css --pl-b)
+    if (portrait) document.documentElement.style.setProperty('--pl-b', Math.round(r('#players').bottom) + 'px');
     const ins = portrait ? { l: 0, r: 0, t: r('#players').bottom - g.top, b: g.bottom - r('#handbar').top + band }
       : { l: r('#players').right - g.left, r: g.right - r('#actions').left, t: r('#top').bottom - g.top, b: g.bottom - r('#handbar').top + band };
+    // the parameter columns (phones held upright): from under the player boards down to above the turn strips (undo
+    // row + up to two action strips: a fixed reserve, so they don't jump per turn); the board fits between them
+    const side = this.placeTracks(matchMedia(PHONE_DRAWER).matches);
+    if (side) {
+      // (just under the boards: the status is in the top bar now -- a replay keeps room for its caption)
+      const top = r('#players').bottom + (REPLAY != null ? 40 : 6);
+      // down to just above the hand: app.css .gside bottom (CSS, not a measured height: that went stale when the hand
+      // emptied and refilled or a phone's toolbars came and went, and the columns ran down behind the cards)
+      for (const el of [side.L, side.R]) el.style.top = top + 'px';
+      ins.l = Math.max(ins.l, side.L.getBoundingClientRect().right - g.left + 2);
+      ins.r = Math.max(ins.r, g.right - side.R.getBoundingClientRect().left + 2);
+    }
     this.board.setInsets(ins);
     // a short free area (a phone held sideways): the hand and HUDs hide part
     // of the globe, so allow a wider turn to bring the board's edges into view

@@ -13,6 +13,7 @@
 // The language comes from ?lang=xx (testing; not stored), else the stored
 // choice, else the browser's navigator.languages, else English.
 import EN from '../i18n/en.json' with { type: 'json' };
+import { assetHtml } from './assets.js';
 
 export const LANGS = [
   ['en', 'English'], ['es', 'Español'], ['fr', 'Français'], ['de', 'Deutsch'], ['it', 'Italiano'],
@@ -156,6 +157,8 @@ export const tj = (arr) => arr.join(t('list.sep'));
 // card texts for the active language (null in English): { "<English name>": { name, desc, actions, effects, vpText, orTitles } }
 export const cardText = () => cards;
 
+// the language bundles' folder, relative to this module (a production build: their own content-hashed folder, tools/build_dist.mjs)
+const I18N = typeof __I18N_BASE__ !== 'undefined' ? __I18N_BASE__ : '../i18n/';
 async function fetchJson(rel) {
   const r = await fetch(new URL(rel, import.meta.url));
   if (!r.ok) throw new Error(`${rel}: HTTP ${r.status}`);
@@ -177,7 +180,7 @@ function applyFonts(code) {
 // the static page text: data-i18n (text), data-i18n-html, data-i18n-title, data-i18n-alt, data-i18n-ph (placeholder)
 export function applyDom(root = document) {
   for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
-  for (const el of root.querySelectorAll('[data-i18n-html]')) el.innerHTML = t(el.dataset.i18nHtml);
+  for (const el of root.querySelectorAll('[data-i18n-html]')) el.innerHTML = assetHtml(t(el.dataset.i18nHtml));   // (icons in the text: their hashed URLs)
   for (const el of root.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
   for (const el of root.querySelectorAll('[data-i18n-alt]')) el.alt = t(el.dataset.i18nAlt);
   for (const el of root.querySelectorAll('[data-i18n-ph]')) el.placeholder = t(el.dataset.i18nPh);
@@ -189,7 +192,7 @@ export async function setLang(code, { persist = true } = {}) {
   code = matchLang([code]) || 'en';
   let d = EN, c = null;
   if (code !== 'en') {
-    try { [d, c] = await Promise.all([fetchJson(`../i18n/${code}.json`), fetchJson(`../i18n/cards/${code}.json`).catch(() => null)]); }
+    try { [d, c] = await Promise.all([fetchJson(`${I18N}${code}.json`), fetchJson(`${I18N}cards/${code}.json`).catch(() => null)]); }
     catch (e) { console.warn('i18n: could not load', code, e); code = 'en'; d = EN; c = null; }
   }
   lang = code; dict = d; cards = c;

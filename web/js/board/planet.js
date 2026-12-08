@@ -4,6 +4,71 @@ import { D_HOME, EXP, R, RHO_SIL, SUN, THETA_MAX } from './layout.js';
 import * as THREE from 'three';
 import { bakeHeightGLSL, dustGLSL, nightLightsGLSL, reliefGLSL, seaIceGLSL, surfaceFxGLSL } from './terrain_fx.js';
 
+// ---------------------------------------------------------------- the cloud field (baked)
+// The clouds' noise field, read by the cloud layer (.r: uOct octaves) and the clouds' shadows on the ground (.g: 3
+// octaves) when uCBaked is on (CloudField; else they compute it per pixel as before). It is kept in the clouds' own
+// rotating frame -- the shaders still turn it with time, exactly -- where it only drifts slowly (0.004 a second in
+// noise space: the finest octave moves ~0.07 of a cycle a second), so a build a few seconds old, cross-faded into the
+// next, looks the same. Equirect over the direction p (the planet's uvOf convention).
+export const cloudFieldGLSL = /* glsl */`
+uniform sampler2D uCA; uniform sampler2D uCB; uniform float uCMix; uniform float uCBaked;
+vec2 cloudField(vec3 p){ vec2 u=vec2(atan(p.x,p.z)/6.28318530718+0.5, asin(clamp(p.y,-1.0,1.0))/3.14159265359+0.5); return mix(texture2D(uCA,u).rg, texture2D(uCB,u).rg, uCMix); }`;
+export const cloudFieldUniforms = () => ({ uCA: { value: null }, uCB: { value: null }, uCMix: { value: 1 }, uCBaked: { value: 0 } });
+const CLOUD_FADE = 3;                                  // s: a new build cross-fades in over this, then the next one starts
+export class CloudField {
+  // renderer, the octave count (board3d cloudOct), the size (2048 x 1024: the finest octave ~6.5 texels a cycle)
+  constructor(renderer, oct, w = 2048, h = 1024) {
+    this.r = renderer; this.w = w; this.h = h;
+    const opt = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.ClampToEdgeWrapping, depthBuffer: false, generateMipmaps: false };
+    this.rt = [new THREE.WebGLRenderTarget(w, h, opt), new THREE.WebGLRenderTarget(w, h, opt)];
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { uTb: { value: 0 }, uOct: { value: oct } }, depthTest: false, depthWrite: false,
+      vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
+      fragmentShader: `uniform float uTb; uniform int uOct; varying vec2 vUv;
+        ${noiseGLSL}
+        void main(){
+          float lon=(vUv.x-0.5)*6.28318530718, lat=(vUv.y-0.5)*3.14159265359;
+          vec3 q=vec3(cos(lat)*sin(lon), sin(lat), cos(lat)*cos(lon))*3.0+vec3(0.0,uTb*0.004,0.0);
+          // fbm(q, uOct) and fbm(q, 3) in one loop: the same first three octaves (noiseGLSL fbm, term for term)
+          float f=0.0, f3=0.0, a=0.5;
+          for(int i=0;i<8;i++){ if(i>=uOct&&i>=3) break; float s=a*snoise(q); if(i<uOct) f+=s; if(i<3) f3+=s; q*=2.02; a*=0.5; }
+          gl_FragColor=vec4(f*0.5+0.5, f3*0.5+0.5, 0.0, 1.0);
+        }`,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat); quad.frustumCulled = false;
+    this.scene = new THREE.Scene(); this.scene.add(quad); this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.U = { uCA: { value: this.rt[0].texture }, uCB: { value: this.rt[1].texture }, uCMix: { value: 1 }, uCBaked: { value: 1 } };
+    this.row = 0; this.fade = -1; this.tb = 0;
+  }
+  // rows [y0, y1) of build k, at bake time tb
+  strip(k, y0, y1, tb) {
+    const rt = this.rt[k], r = this.r, prev = r.getRenderTarget(), ac = r.autoClear;
+    this.mat.uniforms.uTb.value = tb;
+    rt.scissor.set(0, y0, this.w, y1 - y0); rt.scissorTest = true;
+    r.setRenderTarget(rt); r.autoClear = false;
+    try { r.render(this.scene, this.cam); } finally { r.autoClear = ac; r.setRenderTarget(prev); rt.scissorTest = false; }
+  }
+  // the whole field at time t (at start; after a level change): both builds the same, shown fully
+  full(t) {
+    for (const k of [0, 1]) this.strip(k, 0, this.h, t);
+    Object.assign(this, { row: 0, fade: -1, tb: t });
+    this.U.uCA.value = this.rt[0].texture; this.U.uCB.value = this.rt[1].texture; this.U.uCMix.value = 1;
+  }
+  setOct(oct, t) { if (this.mat.uniforms.uOct.value !== oct) { this.mat.uniforms.uOct.value = oct; this.full(t); } }
+  // every frame: a few rows of the next build (into the one not shown: uCA, while uCMix is 1); once it is done it
+  // becomes uCB and cross-fades in over CLOUD_FADE s. ~1/16 of the field a frame: a full rebuild every ~3.3 s
+  tick(t, rows = 64) {
+    if (this.fade >= 0) { const k = Math.min(1, (t - this.fade) / CLOUD_FADE); this.U.uCMix.value = k; if (k >= 1) this.fade = -1; return; }
+    const k = this.U.uCA.value === this.rt[0].texture ? 0 : 1;
+    if (this.row === 0) this.tb = t;
+    const y1 = Math.min(this.h, this.row + rows);
+    this.strip(k, this.row, y1, this.tb);
+    this.row = y1;
+    if (this.row >= this.h) { this.row = 0; this.U.uCA.value = this.U.uCB.value; this.U.uCB.value = this.rt[k].texture; this.U.uCMix.value = 0; this.fade = t; }
+  }
+  dispose() { for (const rt of this.rt) rt.dispose(); this.mat.dispose(); }
+}
+
 // ---------------------------------------------------------------- noise (GLSL)
 export const noiseGLSL = /* glsl */`
 vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
@@ -81,8 +146,9 @@ vec2 boardOf(vec3 n){
 // 0 = untouched, 1 = full depth; also returns the signed distance to the nearest ocean edge
 float bChan = 0.0;                      // (set by basinAt: 1 where a valley channel, not an ocean, makes the water)
 float bEst = 0.0;                       // (and 1 up a river's estuary, away from the open sea: its surf and swash fade out)
+float bEd = 1e3;                        // (and the carved ground's own edge: where it dips, below 0)
 float basinAt(vec3 n, out float edge){
-  edge = 1e3; bChan = 0.0; bEst = 0.0;
+  edge = 1e3; bChan = 0.0; bEst = 0.0; bEd = 1e3;
   // (every ocean is on the board: a quarter past its rim no basin reaches -- e > 1 hex there --
   // so the rest of the globe, most of the planet's vertices, skips the loop)
   if (uHoleN == 0 || n.z < ${Math.cos(THETA_MAX * 1.25).toFixed(4)}) return 0.0;
@@ -136,9 +202,23 @@ float basinAt(vec3 n, out float edge){
     bChan = clamp(0.5 + 0.5*(eo - cc)/KC, 0.0, 1.0);
     bEst = smoothstep(-0.1, 0.12, eO)*smoothstep(0.12, -0.02, ce);
   }
-  edge = e;
+  edge = e; bEd = ed;
   return smoothstep(0.0, -0.13, ed);
 }
+// [perf] how far a point is from anything the basin draws -- the dip (bEd < 0), the shore's wet band (edge < 0.16):
+// over 0, basinAt gives 0 and an edge past the shore, so a pixel sure to be over 0 can skip the loops. The vertex
+// shaders pass it on (vSlack); within a triangle it can fall at most uBSkip below its corners' (board3d.js basinSkip:
+// the distances move at most ~1 per board unit, plus the valley channels' tapers), so a pixel whose interpolated value
+// is above uBSkip is far from all water: the same answer without the loops (basinFarGLSL). (uBSkip 1e9: never skipped)
+float basinSlack(float edge){ return min(min(edge - 0.16, bEd), 64.0); }
+`;
+// [perf] (fragment shaders, after basinGLSL, with vSlack and uBSkip declared) true where a pixel is sure to be far from
+// all water (basinSlack): its triangle's slack is above uBSkip, and the pixel is shaded at a point of that triangle --
+// n, the position interpolated at the pixel's centre, is nc, the same interpolated (centroid) inside the triangle.
+// With antialiasing an edge pixel is shaded at its centre even where only part of the triangle covers it, its values
+// extrapolated off the triangle (at the globe's limb, wildly): there the loops run as before
+export const basinFarGLSL = /* glsl */`
+bool basinFar(vec3 n, vec3 nc){ return vSlack > uBSkip && all(lessThan(abs(n - nc), vec3(1e-5))); }
 `;
 
 // Fit out the baked lighting of the board image: least-squares a cubic
@@ -186,6 +266,32 @@ export async function flattenMarsImage(url, cx, cy, rad) {
 }
 
 export const BAKE_W = 2048, BAKE_H = 1024;
+// The terrain bakes: one full-screen pass each into a render target. Each kind keeps its material for the
+// page's life (one shader program, compiled once -- ahead of time, behind the loading screen: Board3D
+// warmBakes -- not when a map's textures arrive), its inputs set per bake.
+const BAKE = new Map(), BAKE_CAM = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+function bakeMat(kind, make) {
+  if (!BAKE.has(kind)) { const mat = make(), scene = new THREE.Scene(); scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat)); BAKE.set(kind, { mat, scene }); }
+  return BAKE.get(kind).mat;
+}
+function bakeRun(renderer, mat, rt, inputs) {
+  const u = mat.uniforms, { scene } = [...BAKE.values()].find((b) => b.mat === mat);
+  for (const k in inputs) u[k].value = inputs[k];
+  const prev = renderer.getRenderTarget();
+  renderer.setRenderTarget(rt);
+  renderer.render(scene, BAKE_CAM);
+  renderer.setRenderTarget(prev);
+  for (const k in inputs) if (inputs[k]?.isTexture) u[k].value = null;   // (the caller disposes its textures: none kept here)
+  return rt;
+}
+// has the relief-shadow bake's material been made (and so compiled by Board3D warmBakes)?
+export const bakeReady = () => BAKE.has('shadow');
+// the bakes a real map runs (shadow: only where terrain shadows are on; grad: the relief gradient's, arm C), as
+// { scene, camera } to compile ahead
+export function bakeWarmList(shadow, grad = false) {
+  bakeReal(null); bakeFields(null); if (shadow) bakeShadow(null); if (grad) bakeRegGrad(null);
+  return ['real', 'fields', ...(shadow ? ['shadow'] : []), ...(grad ? ['grad'] : [])].map((k) => ({ scene: BAKE.get(k)?.scene, camera: BAKE_CAM })).filter((b) => b.scene);
+}
 // Real-map globes (Hellas, Elysium, Vastitas Borealis Novus): baked offline
 // (web/assets/maps/README.md) from the Viking colour mosaic + MOLA heights, already
 // rotated into the planet frame. The colour goes through the same grading as
@@ -220,27 +326,21 @@ float iceOf(vec3 im){ float lum=dot(im,vec3(0.3,0.59,0.11)); float mx=max(im.r,m
 float reliefOf(float hk, vec3 im){ return (hk-0.3)*2.0+(dot(im,vec3(0.3,0.59,0.11))-0.45)*(0.06+0.3*iceOf(im)); }   // hk: 0..1 = -9..22 km; in the ice, the dark troughs of the layered terrain read as relief
 `;
 export function bakeReal(renderer, col, hgt, raw = 0) {
-  const rt = new THREE.WebGLRenderTarget(BAKE_W, BAKE_H, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false, generateMipmaps: false });
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { uC: { value: col }, uH: { value: hgt }, uRaw: { value: raw } },
+  const mat = bakeMat('real', () => new THREE.ShaderMaterial({
+    uniforms: { uC: { value: null }, uH: { value: null }, uRaw: { value: 0 } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
     fragmentShader: `uniform sampler2D uC; uniform sampler2D uH; varying vec2 vUv;
       ${realGLSL}
       ${bakeHeightGLSL}
       void main(){ vec3 im=texture2D(uC,vUv).rgb; gl_FragColor=vec4(gradeMars(im), reliefOf(smoothHeight(uH,vUv), im)); }`,
-  });
-  const scene = new THREE.Scene();
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); scene.add(quad);
-  renderer.setRenderTarget(rt);
-  renderer.render(scene, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
-  renderer.setRenderTarget(null);
-  mat.dispose(); quad.geometry.dispose();
-  return rt;
+  }));
+  if (!renderer) return null;                     // (bakeWarmList: the material only)
+  const rt = new THREE.WebGLRenderTarget(BAKE_W, BAKE_H, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false, generateMipmaps: false });
+  return bakeRun(renderer, mat, rt, { uC: col, uH: hgt, uRaw: raw });
 }
 export function bakeTerrain(renderer, marsTex) {
-  const rt = new THREE.WebGLRenderTarget(BAKE_W, BAKE_H, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false, generateMipmaps: false });
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { uMars: { value: marsTex }, uHas: { value: marsTex ? 1 : 0 }, uD: { value: D_HOME / R }, uSil: { value: RHO_SIL / R }, uImg: { value: new THREE.Vector4(317 / 620, 1 - 309 / 600, 224 / 620, 224 / 600) } },
+  const mat = bakeMat('terrain', () => new THREE.ShaderMaterial({
+    uniforms: { uMars: { value: null }, uHas: { value: 0 }, uD: { value: D_HOME / R }, uSil: { value: RHO_SIL / R }, uImg: { value: new THREE.Vector4(317 / 620, 1 - 309 / 600, 224 / 620, 224 / 600) } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
     fragmentShader: /* glsl */`
       uniform sampler2D uMars; uniform float uHas; uniform float uD; uniform float uSil; uniform vec4 uImg;
@@ -275,23 +375,17 @@ export function bakeTerrain(renderer, marsTex) {
         }
         gl_FragColor=vec4(col,h);
       }`,
-  });
-  const scene = new THREE.Scene();
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); scene.add(quad);
-  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  renderer.setRenderTarget(rt);
-  renderer.render(scene, cam);
-  renderer.setRenderTarget(null);
-  mat.dispose(); quad.geometry.dispose();
-  return rt;
+  }));
+  if (!renderer) return null;                     // (bakeWarmList: the material only)
+  const rt = new THREE.WebGLRenderTarget(BAKE_W, BAKE_H, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false, generateMipmaps: false });
+  return bakeRun(renderer, mat, rt, { uMars: marsTex, uHas: marsTex ? 1 : 0 });
 }
 
 // static noise fields for the planet shader: r basin, g vegetation mask, b ice
 // real maps (hgt = MOLA height, 0..1 = -9..13 km): the seas fill the real lowlands
 export function bakeFields(renderer, hgt = null) {
-  const rt = new THREE.WebGLRenderTarget(1024, 512, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false, generateMipmaps: false });
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { uH: { value: hgt }, uReal: { value: hgt ? 1 : 0 } },
+  const mat = bakeMat('fields', () => new THREE.ShaderMaterial({
+    uniforms: { uH: { value: null }, uReal: { value: 0 } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
     fragmentShader: `uniform sampler2D uH; uniform float uReal; varying vec2 vUv;
       ${noiseGLSL}
@@ -305,22 +399,17 @@ export function bakeFields(renderer, hgt = null) {
           basin=-1.0+(hh/16.0*31.0-9.0+8.0)/6.9+snoise(n*6.0)*0.03; }
         gl_FragColor=vec4(basin, snoise(n*5.0+vec3(2.0))*0.5+0.5, snoise(n*14.0), 1.0);
       }`,
-  });
-  const scene = new THREE.Scene();
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); scene.add(quad);
-  renderer.setRenderTarget(rt);
-  renderer.render(scene, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
-  renderer.setRenderTarget(null);
-  mat.dispose(); quad.geometry.dispose();
-  return rt;
+  }));
+  if (!renderer) return null;                     // (bakeWarmList: the material only)
+  const rt = new THREE.WebGLRenderTarget(1024, 512, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, depthBuffer: false, generateMipmaps: false });
+  return bakeRun(renderer, mat, rt, { uH: hgt, uReal: hgt ? 1 : 0 });
 }
 
 // terrain_fx.js regShadow() for every point of the regional texture (its regUv space),
 // once per map: a one-channel texture the planet shader reads instead of marching
 export function bakeShadow(renderer, rh, size, steps) {
-  const rt = new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false });
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { uRH: { value: rh }, uRC: { value: BLANK_TEX }, uRegA: { value: REG_A }, uSun: { value: SUN.clone() }, uShadowN: { value: steps }, uRaw: { value: 0 } },
+  const mat = bakeMat('shadow', () => new THREE.ShaderMaterial({
+    uniforms: { uRH: { value: null }, uRC: { value: BLANK_TEX }, uRegA: { value: REG_A }, uSun: { value: SUN.clone() }, uShadowN: { value: 0 }, uRaw: { value: 0 } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
     fragmentShader: `uniform sampler2D uRH; uniform sampler2D uRC; uniform float uRegA; uniform vec3 uSun; varying vec2 vUv;
       ${realGLSL}
@@ -331,15 +420,34 @@ export function bakeShadow(renderer, rh, size, steps) {
         vec3 n=vec3(sin(th)*d/max(r,1e-6), cos(th));
         gl_FragColor=vec4(regShadow(n),0.0,0.0,1.0);
       }`,
-  });
-  const scene = new THREE.Scene();
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); scene.add(quad);
-  const prev = renderer.getRenderTarget();
-  renderer.setRenderTarget(rt);
-  renderer.render(scene, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
-  renderer.setRenderTarget(prev);
-  mat.dispose(); quad.geometry.dispose();
-  return rt;
+  }));
+  if (!renderer) return null;                     // (bakeWarmList: the material only)
+  const rt = new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false });
+  return bakeRun(renderer, mat, rt, { uRH: rh, uShadowN: steps });
+}
+
+// [perf] terrain_fx.js regGrad() -- the regional relief's gradient: 16 texture reads -- for every point of the regional
+// texture (its regUv space, at the height's own size), once per map: a two-channel texture the planet shader reads
+// instead (uRGOn). Mipmapped like the height it is read from, so a zoomed-out view gets the gradient of the blurred
+// relief, as the reads of the mipmapped height did (the stencil and the mip averages are both linear)
+export function bakeRegGrad(renderer, rc, rh, size) {
+  const mat = bakeMat('grad', () => new THREE.ShaderMaterial({
+    uniforms: { uRH: { value: null }, uRC: { value: BLANK_TEX }, uRegA: { value: REG_A }, uSun: { value: SUN.clone() }, uShadowN: { value: 0 }, uRaw: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
+    fragmentShader: `uniform sampler2D uRH; uniform sampler2D uRC; uniform float uRegA; uniform vec3 uSun; varying vec2 vUv;
+      ${realGLSL}
+      vec2 regUv(vec3 q){ float th=acos(clamp(q.z,-1.0,1.0)); return 0.5+0.5*q.xy/max(length(q.xy),1e-6)*(th/uRegA); }
+      ${reliefGLSL}
+      void main(){
+        vec2 d=(vUv-0.5)*2.0; float r=length(d), th=r*uRegA;              // regUv inverted: the direction of this texel
+        vec3 n=vec3(sin(th)*d/max(r,1e-6), cos(th));
+        vec3 east=normalize(cross(vec3(0.0,1.0,0.0),n)+vec3(1e-5,0.0,0.0)), north=cross(n,east);   // (as the planet shader)
+        gl_FragColor=vec4(regGrad(n,east,north,texture2D(uRC,regUv(n)).rgb),0.0,1.0);
+      }`,
+  }));
+  if (!renderer) return null;                     // (bakeWarmList: the material only)
+  const rt = new THREE.WebGLRenderTarget(size, size, { format: THREE.RGFormat, type: THREE.HalfFloatType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4, depthBuffer: false, generateMipmaps: true });
+  return bakeRun(renderer, mat, rt, { uRH: rh, uRC: rc });
 }
 
 export const BLANK_TEX = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
@@ -350,32 +458,36 @@ export function planetMaterial(terrain) {
       uOcean: { value: 0 }, uLife: { value: 0 }, uHeat: { value: 0 }, uTime: { value: 0 },
       uHoles: { value: Array.from({ length: 16 }, () => new THREE.Vector2(1e3, 1e3)) }, uHoleT: { value: new Array(16).fill(0) }, uHoleN: { value: 0 }, uScale: { value: 1 }, uHexR: { value: 0.55 },
       uCh: { value: Array.from({ length: 64 }, () => new THREE.Vector4()) }, uChN: { value: 0 },
-      uHoleAge: { value: new Array(16).fill(99) }, uReg: { value: 0 }, uRC: { value: BLANK_TEX }, uRH: { value: BLANK_TEX }, uRegA: { value: REG_A }, uCapK: { value: 1 }, uIce: { value: 0 }, uRaw: { value: 0 }, uShadowN: { value: 8 }, uSH: { value: BLANK_TEX }, uCities: { value: 0 },
+      uHoleAge: { value: new Array(16).fill(99) }, uBSkip: { value: 1e9 }, uReg: { value: 0 }, uRC: { value: BLANK_TEX }, uRH: { value: BLANK_TEX }, uRegA: { value: REG_A }, uCapK: { value: 1 }, uIce: { value: 0 }, uRegBright: { value: 1 }, uRegRel: { value: 1 }, uRaw: { value: 0 }, uShadowN: { value: 8 }, uSH: { value: BLANK_TEX }, uRG: { value: BLANK_TEX }, uRGOn: { value: 0 }, uCities: { value: 0 }, ...cloudFieldUniforms(),
     },
     vertexShader: /* glsl */`
-      varying vec3 vObj; varying vec3 vW; varying float vBasin;
+      varying vec3 vObj; varying vec3 vW; varying float vBasin; varying float vSlack; centroid varying vec3 vObjC;
       ${basinGLSL}
       void main(){
-        vObj=normalize(position);
-        float e; float b=basinAt(vObj, e); vBasin=b;
+        vObj=normalize(position); vObjC=vObj;
+        float e; float b=basinAt(vObj, e); vBasin=b; vSlack=basinSlack(e);
         vec3 p=position*(1.0-${BASIN_DEPTH.toFixed(4)}*b/${R.toFixed(1)});
         vec4 w=modelMatrix*vec4(p,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uT; uniform sampler2D uF; uniform vec3 uSun; uniform float uBoard; uniform float uOcean; uniform float uLife; uniform float uHeat; uniform float uTime;
       uniform float uHoleAge[16];
       ${shoreGLSL}
-      uniform float uReg; uniform sampler2D uRC; uniform sampler2D uRH; uniform float uRegA; uniform float uCapK; uniform float uIce;
+      uniform float uReg; uniform sampler2D uRC; uniform sampler2D uRH; uniform float uRegA; uniform float uCapK; uniform float uIce; uniform float uRegBright; uniform float uRegRel;
       uniform sampler2D uSH;                            // the relief's cast shadows, baked per map (bakeShadow)
-      varying vec3 vObj; varying vec3 vW; varying float vBasin;
+      uniform sampler2D uRG; uniform float uRGOn;       // ... and its gradient (bakeRegGrad, arm C)
+      uniform float uBSkip;
+      varying vec3 vObj; varying vec3 vW; varying float vBasin; varying float vSlack; centroid varying vec3 vObjC;
       ${realGLSL}
       // the sharper regional texture under the board (real maps), azimuthal about +Z
       vec2 regUv(vec3 q){ float th=acos(clamp(q.z,-1.0,1.0)); return 0.5+0.5*q.xy/max(length(q.xy),1e-6)*(th/uRegA); }
       float regRelief(vec3 q){ vec2 u=regUv(q); return reliefOf(texture2D(uRH,u).r, texture2D(uRC,u).rgb); }
       ${reliefGLSL}
       ${basinGLSL}
+      ${basinFarGLSL}
       const float PI=3.14159265359;
       vec2 uvOf(vec3 n){ return vec2(atan(n.x,n.z)/(2.0*PI)+0.5, asin(clamp(n.y,-1.0,1.0))/PI+0.5); }
       ${noiseGLSL}
+      ${cloudFieldGLSL}
       ${surfaceFxGLSL}
       ${nightLightsGLSL}
       ${dustGLSL}
@@ -397,9 +509,9 @@ export function planetMaterial(terrain) {
           float wr=smoothstep(uRegA,uRegA*0.88,acos(clamp(n.z,-1.0,1.0)));
           if(wr>0.0){
             vec2 ru=regUv(n); vec3 im=texture2D(uRC,ru).rgb;
-            T.rgb=mix(T.rgb,gradeMars(im)*(1.0+uIce*iceOf(im)),wr);        // uIce: brighter polar ice (Hellas' South Pole)
-            vec2 rg=regGrad(n,east,north,im);                 // terrain_fx.js: the sharper regional relief + cast shadows
-            gE=mix(gE,rg.x,wr); gN=mix(gN,rg.y,wr); if(uShadowN>0.5) shadow=mix(1.0,texture2D(uSH,ru).r,wr);
+            T.rgb=mix(T.rgb,gradeMars(im)*(1.0+uIce*iceOf(im))*uRegBright,wr);        // uIce: brighter polar ice (Hellas' South Pole)
+            vec2 rg=uRGOn>0.5?texture2D(uRG,ru).rg:regGrad(n,east,north,im);   // terrain_fx.js: the sharper regional relief (baked: bakeRegGrad) + cast shadows
+            gE=mix(gE,rg.x*uRegRel,wr); gN=mix(gN,rg.y*uRegRel,wr); if(uShadowN>0.5) shadow=mix(1.0,texture2D(uSH,ru).r,wr*min(1.0,uRegRel));   // uRegBright / uRegRel: per map (board3d.js)
           }
         }
         vec2 gg=reliefDeadzone(vec2(gE,gN));
@@ -425,7 +537,8 @@ export function planetMaterial(terrain) {
         float cap=uCapK*smoothstep(0.86,0.93,abs(n.y)+0.03*F.b)*(1.0-uHeat*0.7);
         col=mix(col,vec3(0.92,0.94,0.98),cap);
         // ocean basins: wet dark sand toward the water, true slope normals
-        float edge; float bs=basinAt(n, edge);
+        float edge=1e3, bs=0.0;
+        if (!basinFar(n, normalize(vObjC))) bs=basinAt(n, edge);    // ([perf] far from all water: nothing to do -- basinSlack)
         if (bs > 0.001) {
           vec3 gN=normalize(cross(dFdx(vW), dFdy(vW)));
           if (dot(gN,n)<0.0) gN=-gN;
@@ -507,15 +620,18 @@ export function atmosphereMaterial() {
 export function waterMaterial(shared) {
   return new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uSun: { value: SUN.clone() }, uLife: { value: 0 }, uOpacity: { value: 1 },
-      uHoleAge: { value: new Array(16).fill(99) }, ...shared },
+      uHoleAge: { value: new Array(16).fill(99) }, uBSkip: { value: 1e9 }, ...shared },
     transparent: true, depthWrite: false,
-    vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+    vertexShader: `varying vec3 vW; varying float vSlack; centroid varying vec3 vWC;
+      ${basinGLSL}
+      void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; vWC=vW; float e; basinAt(normalize(vW), e); vSlack=min(bEd, 64.0); gl_Position=projectionMatrix*viewMatrix*w; }`,
     // Calm "water on a plate": slow low swells, a soft sun sheen, clear
     // shallows over the sand, faint moving caustics, a thin wet shoreline.
     // A newly placed ocean sends one soft ring outward for a few seconds.
-    fragmentShader: `uniform float uTime; uniform vec3 uSun; uniform float uLife; uniform float uOpacity; uniform float uHoleAge[16]; varying vec3 vW;
+    fragmentShader: `uniform float uTime; uniform vec3 uSun; uniform float uLife; uniform float uOpacity; uniform float uHoleAge[16]; uniform float uBSkip; varying vec3 vW; varying float vSlack; centroid varying vec3 vWC;
       ${noiseGLSL}
       ${basinGLSL}
+      ${basinFarGLSL}
       ${shoreGLSL}
       // periodic wave tile on [0,1)^2: integer wave vectors, deep-water
       // dispersion (w = sqrt(g k)); returns the height gradient, h = height
@@ -554,6 +670,7 @@ export function waterMaterial(shared) {
       }
       void main(){
         vec3 n=normalize(vW);
+        if (basinFar(n, normalize(vWC))) discard;                    // ([perf] far from all water: dry land, without the loops -- basinSlack)
         float edge; float bs=basinAt(n, edge);
         const float BD=${BASIN_DEPTH.toFixed(4)}, WL=${WATER_LEVEL.toFixed(4)};
         if (bs*BD < -WL) discard;                                    // dry land
@@ -586,7 +703,7 @@ export function waterMaterial(shared) {
         // fine ripples on the swell (visible up close; they also break up the sun path)
         // (faded out where they would be smaller than a pixel: no sparkle noise from afar)
         float fine=smoothstep(0.03,0.008,length(fwidth(b*26.0))/26.0*8.0);
-        vec2 rp=vec2(snoise(vec3(b*26.0,uTime*0.35)),snoise(vec3(b*26.0+vec2(7.3,2.1),uTime*0.35)))*0.22*fine;
+        vec2 rp=fine>0.0?vec2(snoise(vec3(b*26.0,uTime*0.35)),snoise(vec3(b*26.0+vec2(7.3,2.1),uTime*0.35)))*0.22*fine:vec2(0.0);   // ([perf] faded out: 0, without the two noises)
         vec3 N=normalize(n-(t1*(g.x+rp.x*0.55)+t2*(g.y+rp.y*0.55)));
         vec3 V=normalize(cameraPosition-vW);
         float NV=max(dot(N,V),0.0);
@@ -612,19 +729,22 @@ export function waterMaterial(shared) {
         float rs=max(dot(R,uSun),0.0);
         // the glitter: the same reflection off a finer, faster ripple, so inside the
         // sun's path it breaks into many small moving glints
-        float rg=max(dot(reflect(-V,normalize(N-(t1*rp.x+t2*rp.y))),uSun),0.0);
+        float rg=fine>0.0?max(dot(reflect(-V,normalize(N-(t1*rp.x+t2*rp.y))),uSun),0.0):0.0;   // ([perf] its glints are times fine)
         float path=pow(rs,40.0);                                         // where the sun path lies
         col+=vec3(1.0,0.96,0.86)*(pow(rg,900.0)*5.0*fine*smoothstep(0.02,0.3,path)+path*0.18+pow(rs,10.0)*0.06)*diff;
         // foam: bands that roll in toward the shore and fade, broken by noise
-        float nz=snoise(vec3(b*11.0,uTime*0.12))*0.5+0.5;
+        // ([perf] the bands run in from 0.08 (+0.007 wide) and the surf line is under 0.014: farther out no foam, without its noise)
         float foam=0.0;
-        for (int k=0;k<3;k++){
-          float ph=fract(uTime*0.055+float(k)/3.0+nz*0.08);
-          float at=mix(0.08,0.006,ph);                               // distance from shore of this band now
-          float band=smoothstep(0.007,0.0,abs(dist-at))*sin(ph*3.14159)*smoothstep(0.35,0.75,nz+ph*0.35);
-          foam=max(foam,band);
+        if (dist<0.088) {
+          float nz=snoise(vec3(b*11.0,uTime*0.12))*0.5+0.5;
+          for (int k=0;k<3;k++){
+            float ph=fract(uTime*0.055+float(k)/3.0+nz*0.08);
+            float at=mix(0.08,0.006,ph);                               // distance from shore of this band now
+            float band=smoothstep(0.007,0.0,abs(dist-at))*sin(ph*3.14159)*smoothstep(0.35,0.75,nz+ph*0.35);
+            foam=max(foam,band);
+          }
+          foam=max(foam,smoothstep(0.014,0.003,dist)*smoothstep(0.2,0.55,nz)*0.8);   // the surf line itself
         }
-        foam=max(foam,smoothstep(0.014,0.003,dist)*smoothstep(0.2,0.55,nz)*0.8);   // the surf line itself
         foam*=(1.0-0.85*bChan)*(1.0-0.9*bEst);
         col=mix(col,vec3(0.93,0.96,0.97)*(0.55+0.5*diff),foam*0.85);
         // caustics: light focused by the ripples onto the sandy bed of the shallows
@@ -643,21 +763,24 @@ export function waterMaterial(shared) {
   });
 }
 
+// (the octave count is a uniform -- fbm stops at it -- not a #define: the same program at every quality level, so a
+// quality change never compiles a new one mid-game)
 export function cloudMaterial(oct = 5) {
   return new THREE.ShaderMaterial({
-    defines: { COCT: oct },
-    uniforms: { uTime: { value: 0 }, uSun: { value: SUN.clone() }, uBoard: { value: 0.4 }, uLife: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uSun: { value: SUN.clone() }, uBoard: { value: 0.4 }, uLife: { value: 0 }, uOct: { value: oct }, ...cloudFieldUniforms() },
     transparent: true, depthWrite: false,
     vertexShader: 'varying vec3 vN; void main(){ vN=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: `uniform float uTime; uniform vec3 uSun; uniform float uBoard; uniform float uLife; varying vec3 vN;
+    fragmentShader: `uniform float uTime; uniform vec3 uSun; uniform float uBoard; uniform float uLife; uniform int uOct; varying vec3 vN;
       ${noiseGLSL}
+      ${cloudFieldGLSL}
       void main(){
         vec3 n=normalize(vN);
+        float off=1.0-smoothstep(uBoard-0.12,uBoard-0.02,n.z);
+        if(off<=0.0) discard;                     // ([perf] over the board the layer is fully transparent: no noise for it)
         float a=uTime*0.012;
         vec3 p=vec3(n.x*cos(a)-n.z*sin(a), n.y, n.x*sin(a)+n.z*cos(a));
-        float c=fbm(p*3.0+vec3(0.0,uTime*0.004,0.0),COCT)*0.5+0.5;
+        float c=uCBaked>0.5?cloudField(p).r:fbm(p*3.0+vec3(0.0,uTime*0.004,0.0),uOct)*0.5+0.5;
         c=smoothstep(0.52,0.8,c);
-        float off=1.0-smoothstep(uBoard-0.12,uBoard-0.02,n.z);
         float lit=max(dot(n,uSun),0.0)*0.9+0.1;
         vec3 col=mix(vec3(0.85,0.62,0.45),vec3(0.95,0.96,1.0),uLife)*lit;
         gl_FragColor=vec4(col*${EXP},c*off*(0.28+uLife*0.25));
@@ -677,6 +800,25 @@ export function makeStars() {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return new THREE.Points(g, new THREE.PointsMaterial({ size: 1.4, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false }));
+}
+
+// [perf] the nebula is a function of direction alone (no time, no lights): it is drawn once into a cube map (half float:
+// no banding in its dark gradients; 512 a face: its finest octave ~8 texels a cycle) and read back by the same direction
+// -- one texture read a pixel instead of nine noise octaves over the whole sky, every frame
+export function bakedNebula(renderer, size = 512) {
+  const mesh = nebula(), rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  const scene = new THREE.Scene(), cam = new THREE.CubeCamera(1, 2000, rt);
+  scene.add(mesh);
+  cam.update(renderer, scene);
+  scene.remove(mesh);
+  mesh.material.dispose();
+  mesh.material = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, uniforms: { uSky: { value: rt.texture } },
+    vertexShader: 'varying vec3 vD; void main(){ vD=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: 'uniform samplerCube uSky; varying vec3 vD; void main(){ gl_FragColor=vec4(textureCube(uSky,normalize(vD)).rgb,1.0); }',
+  });
+  mesh.userData.sky = rt;
+  return mesh;
 }
 
 export function nebula() {

@@ -1,34 +1,22 @@
 // audio.js -- the game's sound. SFX are synthesized with WebAudio (card swish, tile thump, TR chime, UI tick...).
-// The music is an orchestral score played from recorded samples (VSCO 2: Community Edition, CC0):
-//   music_score.js   thirteen tracks, each with its own written theme, played through an arc from a solo instrument
-//                    to full strings, brass chorale and a key lift and back; terraforming (setTerraform) picks the
-//                    tracks (barren / green) and shapes each arc as it plays
-//   music_moods.js   short colour layers over the track for card / tile events (mood(name), moodForCard/Tile)
-//   music_engine.js  the scheduler, layers, voice budget and voices
-//   music_bank.js    the samples (assets/music/*.flac), fetched in the background only once the page is idle and
-//                    only while the music is on; the music stays silent until the first ones are decoded
-// The music sits under the SFX (MUS_GAIN); stopMusic() silences and stops everything within ~1 s.
-import { MusicEngine, clamp } from './music_engine.js';
+// The music is rendered orchestral pieces (music_score.js), streamed one after another (music_player.js,
+// recorded_track.js): terraforming picks them, and nothing streams before the board is shown.
+// The music sits under the SFX (MUS_GAIN); stopMusic() silences and stops it within ~1 s.
+import { MusicPlayer, clamp } from './music_player.js';
 import { TRACKS } from './music_score.js';
-import { MOODS } from './music_moods.js';
-import { SampleBank } from './music_bank.js';
-export { moodForCard, moodForTile } from './music_moods.js';
+import { RecordedTrack } from './recorded_track.js';
 
 const MUS_GAIN = 0.9;       // music bus gain per unit of the volume slider (ambience sits under the SFX)
-const ORCH_TRIM = 1.18;     // the orchestra's level relative to the music bus (set by in-game mean loudness)
-// phones and low-core machines: a smaller voice budget, shorter reverb, thinner climaxes
-const LITE = typeof navigator !== 'undefined' && ((navigator.hardwareConcurrency || 8) <= 4 || !!(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches));
-const bank = new SampleBank();
+const REC_TRIM = 0.6;       // the pieces (mastered at -16 LUFS) relative to the music bus
 
 export class Audio {
   constructor() {
     this.ctx = null;
-    this.musicVol = +(localStorage.getItem('musicVol') ?? 35) / 100;
+    this.musicVol = +(localStorage.getItem('musicVol') ?? 28) / 100;   // (the default sits well under the SFX)
     this.sfxVol = +(localStorage.getItem('sfxVol') ?? 70) / 100;
     this.musicOn = localStorage.getItem('musicOn') !== '0';
     this.musicRunning = false;
     this.music = null; this._tf = 0;
-    if (this.musicOn) bank.resume();   // background: waits for the page to load and go idle; decoding needs no gesture
   }
 
   // must be called from a user gesture
@@ -49,7 +37,8 @@ export class Audio {
     this.reverb.connect(this.revOut); this.revOut.connect(this.mus);
     this.sfxRev = ctx.createGain(); this.sfxRev.gain.value = 0.25; this.sfxRev.connect(this.reverb);
     this.noiseBuf = this.makeNoise();
-    this.music = new MusicEngine(ctx, this.comp, bank, TRACKS, MOODS, this.noiseBuf, LITE);
+    this.rec = new RecordedTrack(ctx, this.comp, (name, failed) => this.music.ended(name, failed));
+    this.music = new MusicPlayer(TRACKS, this.rec);
     if (this.musicOn) this.startMusic();
   }
 
@@ -77,7 +66,7 @@ export class Audio {
   toggleMusic() {
     this.musicOn = !this.musicOn;
     localStorage.setItem('musicOn', this.musicOn ? '1' : '0');
-    if (!this.ctx) { if (this.musicOn) bank.resume(); else bank.pause(); return this.musicOn; }
+    if (!this.ctx) return this.musicOn;
     if (this.musicOn) this.startMusic(); else this.stopMusic();
     return this.musicOn;
   }
@@ -129,41 +118,35 @@ export class Audio {
   fanfare() { [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => { this.tone(f, 2.2, 'triangle', 0.1, i * 0.14); this.tone(f, 2.5, 'sine', 0.06, i * 0.14, this.sfxRev); }); }
 
   // ---- music ---------------------------------------------------------------------------------
-  get currentMood() { return this.music ? this.music.currentMood : null; }
-  get currentTrack() { return this.music ? this.music.currentTrack : null; }
-  // both music buses follow the volume: the orchestra's, and the one the SFX reverb returns through
+  get currentTrack() { return this.music ? this.music.current : null; }
+  // the volume: the pieces' level, and the bus the SFX reverb returns through
   _musicLevel(v, tc) {
-    const now = this.ctx.currentTime;
-    for (const [p, x] of [[this.mus.gain, v], [this.music.vol.gain, v * ORCH_TRIM]]) { p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.setTargetAtTime(x, now, tc); }
+    const now = this.ctx.currentTime, p = this.mus.gain;
+    p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.setTargetAtTime(v, now, tc);
+    this.rec.setLevel(v * REC_TRIM, tc);
   }
   startMusic() {
     if (!this.ctx) return;
     this._musicLevel(this.musicVol * MUS_GAIN, 1.5);
     if (this.musicRunning) return;
     this.musicRunning = true;
+    this.rec.unlock();   // (called from a user gesture: a recorded piece may start later, outside one)
     this.music.setTerraform(this._tf);
     this.music.start();
   }
-  // silence within ~1 s, stop every source and all scheduling (and pause sample loading)
-  stopMusic() {
+  // silence within ~1 s, or a gentler wind-down over `fade` s (the player's music setting is kept: startMusic resumes)
+  stopMusic(fade = null) {
     if (!this.ctx) return;
-    this._musicLevel(0, 0.18);
+    this._musicLevel(0, fade ? fade / 4 : 0.18);
     if (!this.musicRunning) return;
     this.musicRunning = false;
-    this.music.stop();
+    this.music.stop(fade || undefined);
   }
-  // reactive mood layer: nature|city|space|impact|water|science (falsy = no-op); opts.hold / opts.fadeIn
-  mood(name, opts = {}) {
-    if (!this.ctx || !this.musicOn || !this.musicRunning) return false;
-    return this.music.mood(name, opts);
-  }
-  // hand back to the base track early
-  endMood(fade = 5) { if (this.music) this.music.endMood(fade); }
-  // terraforming progress 0..1 from the raw globals: picks the tracks and shapes each arc
+  // terraforming progress 0..1 from the raw globals: picks the pieces
   setTerraform(temp, oxy, oceans) {
     this._tf = clamp(((temp + 30) / 38 + oxy / 14 + oceans / 9) / 3, 0, 1);
     if (this.music) this.music.setTerraform(this._tf);
   }
-  // crossfade to another track now (by terraforming stage if name is omitted / unknown)
-  nextTrack(name, fade = 8) { if (this.music && this.musicRunning) this.music.nextTrack(name, fade); }
+  // another piece now (by terraforming if name is omitted / unknown)
+  nextTrack(name) { if (this.music && this.musicRunning) this.music.nextTrack(name); }
 }

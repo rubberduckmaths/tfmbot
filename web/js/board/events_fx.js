@@ -6,8 +6,6 @@
 //    its own) sends a small rocket up from one of that player's cities -- or
 //    from just off the board if they have none -- in a gravity turn out to
 //    orbit: pad flash, exhaust, a drifting smoke puff;
-//  * arc: a card that raises energy production (or has a power tag) flickers
-//    a few blue-white arcs over one of that player's cities;
 //  * terraforming moments: 0 °C, oxygen maxed, the last ocean -- a soft
 //    atmospheric shimmer sweeps across the globe (amber / green / blue);
 //  * the finale: when all three globals are maxed, a slow golden glow round
@@ -16,9 +14,10 @@
 // app/anim.js animateDiff() calls onDiff(prevView, view, { hitCards, db }),
 // and app.js calls prewarm() once the board exists.
 import * as THREE from 'three';
+import { gfx } from './quality.js';
 
-const TAG_SPACE = 1, TAG_POWER = 2, PROD_ENERGY = 4;
-const LAUNCHES = 3, ARCS = 2, SPARKS = 260;
+const TAG_SPACE = 1;
+const LAUNCHES = 3, SPARKS = 260;
 
 let _tex = null;
 function glowTex() {
@@ -48,10 +47,19 @@ export class EventsFx {
   constructor(board) {
     this.b = board;
     this.R = board.planet.geometry.parameters.radius;
+    this.built = false;
+    // decoration: built (and its shaders compiled) only at the levels that draw it -- not at Low -- once the board's
+    // level is settled (board3d.js ensureLevel / applyDecor)
+    (board.levelHooks ||= []).push(() => this.ensure());
+    this.ensure();
+  }
+  ensure() {
+    if (this.root) this.root.visible = !gfx.low;
+    if (this.built || gfx.low || !this.b.decorReady) return;
+    this.built = true;
     this.root = new THREE.Group();
-    board.scene.add(this.root);
+    this.b.scene.add(this.root);
     this.launches = Array.from({ length: LAUNCHES }, () => this.makeLaunch());
-    this.arcs = Array.from({ length: ARCS }, () => this.makeArc());
     this.makeShell();
     this.makeSparks();
   }
@@ -60,9 +68,10 @@ export class EventsFx {
   // draw every pooled object once (far out of sight is not needed: they are
   // all at zero opacity), so no program is ever built mid-game
   prewarm() {
-    if (this.warmed) return;
+    if (this.warmed || !this.built) return;
     this.warmed = true;
-    const all = [...this.launches.map((l) => l.g), ...this.arcs.map((a) => a.g), this.shell, this.sparks];
+    const all = [...this.launches.map((l) => l.g), this.shell, this.sparks];
+    if (this.b.warmAll) return;                    // (board3d.js warmAll compiles and draws every object in the scene, hidden ones too, before the board shows)
     all.forEach((o) => { o.visible = true; });
     try { this.b.renderer.compile(this.b.scene, this.b.camera); } catch { /* best effort */ }
     all.forEach((o) => { o.visible = false; });
@@ -70,7 +79,7 @@ export class EventsFx {
 
   // ---------------------------------------------------------------- deciding what happens
   onDiff(a, b, { hitCards = [], db, board = this.b } = {}) {
-    if (!a || !b || b.stage !== 2 || document.hidden) return;
+    if (!a || !b || b.stage !== 2 || document.hidden || !this.built || gfx.low) return;
     const strikes = new Set(hitCards);
     let launches = 0;
     for (const pb of b.players) {
@@ -79,8 +88,6 @@ export class EventsFx {
       const cards = [...new Set(fresh)].map((c) => db.get(c)).filter(Boolean);
       const space = cards.filter((cd) => (cd.tags || []).includes(TAG_SPACE) && !strikes.has(cd.id) && !board.spaceCards?.ownsLaunch(cd.name));   // (those launch their own: space_cards.js)
       for (let i = 0; i < Math.min(space.length, 2); i++) { const cell = this.cityOf(b, pb.id, true); setTimeout(() => this.launch(cell), 250 + launches++ * 700); }
-      const power = cards.some((cd) => (cd.tags || []).includes(TAG_POWER)) || (pb.prod?.[PROD_ENERGY] > pa.prod?.[PROD_ENERGY] && cards.length > 0);
-      if (power) { const cell = this.cityOf(b, pb.id, false); if (cell) setTimeout(() => this.arc(cell), 400); }
     }
     // the planet's own moments
     const maxed = (x) => x.temp >= 8 && x.oxy >= 14 && x.oceans >= 9;
@@ -156,70 +163,6 @@ export class EventsFx {
       L.smoke.scale.setScalar(0.6 + 1.9 * Math.sqrt(k)); L.smoke.material.opacity = 0.32 * Math.min(1, k / 0.08) * Math.pow(1 - k, 1.4);
       L.smoke.position.addScaledVector(up, 0.005);
     }, () => { L.g.visible = false; L.busy = false; });
-  }
-
-  // ---------------------------------------------------------------- power arc
-  makeArc() {
-    const g = new THREE.Group(); g.visible = false;
-    const N = 3, P = 7, S = N * (P - 1);                           // bolts, points per bolt, segments
-    // each segment a camera-facing ribbon (WebGL lines are 1px): 4 verts, aU across -1..1
-    const geo = new THREE.BufferGeometry(), idx = [];
-    for (let i = 0; i < S; i++) { const o = i * 4; idx.push(o, o + 1, o + 2, o + 2, o + 1, o + 3); }
-    geo.setIndex(idx);
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(S * 4 * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    geo.setAttribute('aU', new THREE.BufferAttribute(new Float32Array(Array.from({ length: S * 4 }, (_, i) => (i % 2 ? 1 : -1))), 1));
-    const mat = new THREE.ShaderMaterial({
-      uniforms: { uA: { value: 0 } },
-      transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-      vertexShader: 'attribute float aU; varying float vU; void main(){ vU=aU; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-      fragmentShader: 'uniform float uA; varying float vU; void main(){ float c=1.0-abs(vU); float a=(pow(c,6.0)*1.2+c*c*0.35)*uA; gl_FragColor=vec4(mix(vec3(0.55,0.75,1.0),vec3(1.0),pow(c,6.0))*a,1.0); }',
-    });
-    const bolts = new THREE.Mesh(geo, mat);
-    bolts.frustumCulled = false;
-    bolts.renderOrder = 6;                                           // a brief flash: drawn over the city's glass and towers
-    const glow = new THREE.Sprite(add(0x9fd0ff));
-    glow.material.depthTest = false;                                 // a flash of light: over the city's glass and towers
-    glow.renderOrder = 6;
-    g.add(glow, bolts);
-    this.root.add(g);
-    return { g, bolts, mat, glow, N, P, busy: false };
-  }
-  arc(cell) {
-    const A = this.arcs.find((x) => !x.busy);
-    if (!A || !cell) return;
-    A.busy = true; A.g.visible = true;
-    // from a point over the city down to the ground round it (above any dome or tower)
-    const up = cell.up, c0 = cell.center.clone().addScaledVector(up, 0.95), pos = A.bolts.geometry.attributes.position;
-    A.glow.position.copy(c0);
-    const cam = this.b.camera.position, d = new THREE.Vector3(), side = new THREE.Vector3(), v = new THREE.Vector3();
-    const W = 0.1;
-    let last = -1;
-    const bolt = () => {
-      let j = 0;
-      for (let b = 0; b < A.N; b++) {
-        const a = (b / A.N + Math.random() * 0.25) * Math.PI * 2, r = 0.85 + Math.random() * 0.2;   // spread round, landing past any dome
-        const end = cell.center.clone().addScaledVector(cell.east, Math.cos(a) * r).addScaledVector(cell.north, Math.sin(a) * r).addScaledVector(up, 0.1);
-        let prev = c0.clone();
-        for (let i = 1; i < A.P; i++) {
-          const k = i / (A.P - 1), q = c0.clone().lerp(end, k);
-          if (i < A.P - 1) q.addScaledVector(cell.east, (Math.random() - 0.5) * 0.3).addScaledVector(cell.north, (Math.random() - 0.5) * 0.3).addScaledVector(up, (Math.random() - 0.5) * 0.2);
-          d.subVectors(q, prev); v.subVectors(cam, prev);
-          side.crossVectors(d, v).normalize().multiplyScalar(W * (1 - 0.5 * k));
-          pos.setXYZ(j++, prev.x - side.x, prev.y - side.y, prev.z - side.z); pos.setXYZ(j++, prev.x + side.x, prev.y + side.y, prev.z + side.z);
-          pos.setXYZ(j++, q.x - side.x, q.y - side.y, q.z - side.z); pos.setXYZ(j++, q.x + side.x, q.y + side.y, q.z + side.z);
-          prev = q;
-        }
-      }
-      pos.needsUpdate = true;
-    };
-    this.b.tween(1100, (k) => {
-      const step = Math.floor(k * 16);
-      if (step !== last) { last = step; bolt(); }
-      // crackles in bursts, dies away
-      const on = (step * 7) % 5 === 3 ? 0.15 : 1, env = Math.min(1, k / 0.05) * Math.pow(1 - k, 1.3);
-      A.mat.uniforms.uA.value = on * env;
-      A.glow.scale.setScalar(2.2 + 0.6 * on); A.glow.material.opacity = 0.85 * env * (0.4 + 0.6 * on);
-    }, () => { A.g.visible = false; A.busy = false; });
   }
 
   // ---------------------------------------------------------------- planet-wide moments

@@ -46,6 +46,14 @@ export class SpaceFx {
   }
   reset() { this.state.cities = 0; this.state.phobosHaven = false; this.fade.fill(0); }
 
+  // (built by Board3D ensureLevel, never at Low; hidden at Low after a step down)
+  ensure() {
+    for (const o of this.parts || []) o.visible = !gfx.low;
+    if (this.built || this.off || gfx.low || !this.b.decorReady || !this.b.planet) return;
+    const n0 = this.b.scene.children.length;
+    this.build();
+    this.parts = this.b.scene.children.slice(n0);
+  }
   build() {
     this.built = true;
     const b = this.b;
@@ -221,6 +229,12 @@ export class SpaceFx {
     line.renderOrder = -5;
     this.b.scene.add(line);
     this.streakN = N;
+    this.ensureLevel();
+  }
+  // what the graphics level draws that others don't: the comet (none at Low -- never even built there, so its shader
+  // is never compiled: board3d.js levelWarm calls this when the level goes up)
+  ensureLevel() {
+    if (!this.built || this.comet || gfx.low) return;   // (ensure() above builds the rest)
     // a comet: one camera-facing quad along its tail -- a fuzzy head at x=0, the tail widening and fading to x=1
     const cm = this.cometMat = new THREE.ShaderMaterial({
       uniforms: { uA: { value: 0 } },
@@ -263,12 +277,12 @@ export class SpaceFx {
     return null;
   }
   tickStreak(t) {
-    if (!this.streak && t > this.nextComet) { this.streak = gfx.low ? null : this.spawnStreak(true); this.nextComet = t + (200 + Math.random() * 200) * gfx.pick(1, 2, 1); }   // none at Low, half as often at Medium
+    if (!this.streak && t > this.nextComet) { this.streak = gfx.low || !this.comet ? null : this.spawnStreak(true); this.nextComet = t + (200 + Math.random() * 200) * gfx.pick(1, 2, 1); }   // none at Low, half as often at Medium
     if (!this.streak && t > this.nextStreak) { this.streak = this.spawnStreak(false); this.nextStreak = t + (35 + Math.random() * 55) * gfx.pick(2, 1, 1); }
     const S = this.streak, mat = this.streakMat;
-    if (!S) { mat.uniforms.uA.value = 0; this.cometMat.uniforms.uA.value = 0; return; }
+    if (!S) { mat.uniforms.uA.value = 0; if (this.cometMat) this.cometMat.uniforms.uA.value = 0; return; }
     const k = (t - S.t0) / S.dur;
-    if (k >= 1 || k < 0) { this.streak = null; mat.uniforms.uA.value = 0; this.cometMat.uniforms.uA.value = 0; return; }
+    if (k >= 1 || k < 0) { this.streak = null; mat.uniforms.uA.value = 0; if (this.cometMat) this.cometMat.uniforms.uA.value = 0; return; }
     if (S.comet) {
       // drifts a little along its path; the tail streams away from the sun
       const c = this.tmpC ||= { head: new THREE.Vector3(), X: new THREE.Vector3(), Y: new THREE.Vector3(), Z: new THREE.Vector3(), M: new THREE.Matrix4() };
@@ -298,8 +312,7 @@ export class SpaceFx {
 
   // ---------------------------------------------------------------- frame
   tick(t, dt) {
-    if (this.off) return;
-    if (!this.built) { if (!this.b.planet || !this.b.home || !this.b.camera) return; this.build(); }
+    if (this.off || !this.built || gfx.low) return;
     this.now = t;
     const pr = this.b.renderer.getPixelRatio(), H = this.b.renderer.domElement.height;
     this.mwMat.uniforms.uTime.value = t; this.mwMat.uniforms.uPr.value = pr;

@@ -1,6 +1,7 @@
 // layout.js -- the globe's dimensions and the tables the board draws from: tile types, bonus icons, the maps'
 // keys and named spaces, the light.
 import * as THREE from 'three';
+import { asset } from '../assets.js';
 
 export const R = 10;
 export const D_HOME = R * 3.3;                 // home camera distance
@@ -13,13 +14,13 @@ export const SPECIAL_ICON = { 4: 'commerical_district', 7: 'lava_flows', 10: 'mo
 export const BONUS_ICON = { 0: 'steel', 1: 'titanium', 2: 'plant', 3: 'card', 4: 'heat', 5: 'power', 11: '../tiles/ocean', 12: '../temperature', 14: '../temperature' };
 // paid space bonuses: M€ the player pays to place there (shown as a small M€ badge beside the icon)
 export const BONUS_COST = { 11: 6, 12: 3, 14: 4 };
-export function bonusIconUrl(ic) { return `assets/res/${ic}.png`; }
+export function bonusIconUrl(ic) { return asset(`res/${ic}.png`); }
 // Engine map ids -> asset keys, and the named spaces we are sure of per map
 // (keyed by engine space index; the engine's own space names are merged
 // across maps, so they are not used for maps 1/2/7).
 export const MAP_KEYS = { 0: 'tharsis', 1: 'hellas', 2: 'elysium', 7: 'vastitas-borealis-novus' };
-// the baked map textures' version: assets/ is cached for a week by browsers and the CDN, so BUMP THIS whenever
-// the textures in web/assets/maps/ change, or returning players keep the old globe
+// the baked map textures' version, for development and copies hosted elsewhere (the plain assets/ URLs): bump it
+// whenever the textures in web/assets/maps/ change. (A production build serves them at content-hashed URLs: assets.js)
 export const MAP_TEX_V = '2026-09-30a';
 export const MAP_LABELS = {
   1: { 60: 'South Pole' },

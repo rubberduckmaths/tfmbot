@@ -187,7 +187,7 @@ export function staticMatches(fileStatic, local) {
 // subtree keep sharing it (a WeakMap memo per schema node).
 // Returns { views, steps: [{who, kind, ans, cut}], partial }.
 const RES_NAMES = ['megacredits', 'steel', 'titanium', 'plants', 'energy', 'heat', 'animal', 'fighter', 'microbe', 'science', 'floater', '?'];
-const ANS_KINDS = ['setup', 'space', 'card', 'research', 'action', 'sell', 'keep', 'buy', 'trigger', 'pay'];
+const ANS_KINDS = ['setup', 'space', 'card', 'research', 'action', 'sell', 'keep', 'buy', 'trigger', 'pay', 'place'];   // (place: a move with its hexes picked one at a time, S172)
 const PLAYER_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}$/;
 const NPLAYERS = 2;                                   // (the UI is two-player: app/shared.js PCOL)
 export function sanitizeReplay(r, local, mapId) {
@@ -203,7 +203,7 @@ export function sanitizeReplay(r, local, mapId) {
   const oneOf = (vals) => ({ t: 'e', vals });
   const cards = (max = 300) => arr(CARD, max);
   const action = obj({ k: int(0, 32) }, {
-    card: CARD, sp: int(0, 16), ma: int(0, 255), space: SPACE, xs: arr(SPACE, 16), bocean: SPACE, or: SMALL, rtc: CARD, rtc2: CARD,
+    card: CARD, sp: int(0, 16), ma: int(0, 255), space: SPACE, xs: arr(SPACE, 16), bocean: SPACE, bocean2: SPACE, vp: SMALL, or: SMALL, rtc: CARD, rtc2: CARD,
     atp: PL, rm: tuple(N, N), bpay: SMALL, steal: oneOf(RES_NAMES), stealn: N, atc: CARD, pss: N, disc: cards(), ai: SMALL,
     spend: SMALL, rfc: CARD, buy: N, var: N, pt: oneOf(RES_NAMES), free: BIT, burn: BIT,
     pay: obj({}, { mc: N, steel: N, ti: N, heat: N, crp: arr(obj({}, { card: CARD, res: oneOf(RES_NAMES), n: N, v: N }), 16) }),
@@ -222,15 +222,16 @@ export function sanitizeReplay(r, local, mapId) {
     aw: arr(obj({ name: { t: 'fixed', of: 'aw', f: 'name' }, crit: { t: 'fixed', of: 'aw', f: 'crit' }, funder: PL, v: standing }), lm.aw.length, lm.aw.length),
     msn: SMALL, awn: SMALL, winner: PL, tie: BIT, players: arr(player, NPLAYERS, NPLAYERS),
     pending: obj({ kind: int(0, 32), player: PL }, {
-      tile: SMALL, spaces: arr(SPACE, 256), cards: cards(), keep: SMALL, drafted: cards(), n: N,
+      tile: SMALL, spaces: arr(SPACE, 256), cards: cards(), keep: SMALL, ksrc: N, drafted: cards(), n: N, spend: N, rheat: arr(N, 8),
       buy: obj({}, { card: CARD, src: N, can: BIT }),
-      trig: obj({}, { e: N, src: N, card: N, i: N, n: N, res: N, order: arr(N, 64) }),
+      trig: obj({}, { e: N, src: N, card: N, i: N, n: N, res: N, order: arr(N, 64), look: N, defer: BIT }),   // (look / defer: OLYMPUS-ORDER)
     }),
     last: obj({ kind: int(0, 32), player: PL, space: int(-1, 255), card: CARD, act: action }, { bought: N, bcard: CARD, topt: N, tdisc: CARD }),
-  }, { bought: arr(N, 8), reveal: obj({ player: PL, pub: BIT, src: CARD, cards: arr(tuple(CARD, PL), 600) }, { trig: arr(tuple(CARD, SMALL), 8) }), fizzle: CARD });
+  }, { bought: arr(N, 8), reveal: obj({ player: PL, pub: BIT, src: CARD, cards: arr(tuple(CARD, PL), 600) }, { trig: arr(tuple(CARD, SMALL), 8) }), fizzle: CARD, eng: arr(tuple(CARD, SMALL, SMALL, SMALL), 8),
+    fx: arr(arr(N, 8, 8), 256) });   // [FXLOG1] the last move's steps (tw_api; other seats' draws carry no card)
   const ans = obj({ a: oneOf(ANS_KINDS) }, {
     card: CARD, cards: cards(), corp: CARD, pre: cards(8), buys: cards(), space: SPACE, idx: int(0, 99999), yes: BIT, opt: SMALL,
-    pay: obj({}, { mc: N, steel: N, ti: N, heat: N, k: N }),
+    pay: obj({}, { mc: N, steel: N, ti: N, heat: N, k: N }), picks: arr(SPACE, 8), heat: N,
   });
 
   const memo = new WeakMap();
@@ -300,5 +301,13 @@ export function sanitizeReplay(r, local, mapId) {
   });
   // a whole recording (both seats' secrets kept: the recorder's `full`, or seen in the views themselves)
   const full = r.full === 1 || views.some((v) => v.players.some((p) => p.id !== v.human && p.hand.some((c) => c >= 0)));
-  return { views, steps, partial: !!r.partial, full };
+  return { views, steps, partial: !!r.partial, full, game: gameOf(r.game) };
+}
+// the deal (replays recorded since the replay hints: replay.js Recorder): the 64-bit seed as a decimal string, and
+// whether the human seat moved first -- else null
+export function gameOf(g) {
+  if (!isObj(g) || typeof g.seed !== 'string' || !/^\d{1,20}$/.test(g.seed) || !(g.first === 0 || g.first === 1)) return null;
+  try { if (BigInt(g.seed) >= 1n << 64n) return null; } catch { return null; }
+  // started: when the game began (ISO; the rules a rebuild uses -- replay_rebuild.js rebuildMode), when the recorder had it
+  return { seed: g.seed, first: g.first, ...(typeof g.started === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]{5,15}Z$/.test(g.started) ? { started: g.started } : {}) };
 }

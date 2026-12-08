@@ -133,31 +133,33 @@ export function hexPath(g, w, h, inset = 0) {
 // (column pitch 1). capGeo maps u = 0.5 + x/(sqrt3*HEX_R*0.95),
 // v = 0.5 - y/(2*HEX_R*0.95); canvas textures flip v.
 export const CITY = { sx: 0.125, sy: 0.1125, street: 0.03, inset: 0.95 };
-export function cityGroundTex() {
-  return canvasTex(256, 296, (g, w, h) => {
+export const CITY_FINE = { sx: 0.1, sy: 0.09, street: 0.024, inset: 0.95 };   // the dense city's finer grid (owner 10-17); fewer, fatter buildings (owner 11-01: they were tree-sized)
+export function cityGroundTex(G = CITY) {
+  const fine = G !== CITY, nx = Math.round(0.625 / G.sx), ny = Math.round(0.675 / G.sy);   // (CITY: 5 x 6, as before)
+  return canvasTex(fine ? 512 : 256, fine ? 592 : 296, (g, w, h) => {
     const r = srand(5);
     const px = (x) => (0.5 + x / (Math.sqrt(3) * HEX_R * CITY.inset)) * w;
     const py = (y) => (0.5 + y / (2 * HEX_R * CITY.inset)) * h;
-    g.fillStyle = '#2f343e'; g.fillRect(0, 0, w, h);                       // asphalt
-    const bw = CITY.sx - CITY.street, bh = CITY.sy - CITY.street, kerb = 0.008;
-    for (let gx = -5; gx <= 5; gx++) for (let gy = -6; gy <= 6; gy++) {
-      const x = gx * CITY.sx, y = gy * CITY.sy;
-      g.fillStyle = '#6a7180';                                              // sidewalk / block
+    g.fillStyle = '#5e5650'; g.fillRect(0, 0, w, h);                       // asphalt
+    const bw = G.sx - G.street, bh = G.sy - G.street, kerb = fine ? 0.005 : 0.008;
+    for (let gx = -nx; gx <= nx; gx++) for (let gy = -ny; gy <= ny; gy++) {
+      const x = gx * G.sx, y = gy * G.sy;
+      g.fillStyle = '#cbb9a3';                                              // sidewalk / block
       g.fillRect(px(x - bw / 2 - kerb), py(y - bh / 2 - kerb), px(x + bw / 2 + kerb) - px(x - bw / 2 - kerb), py(y + bh / 2 + kerb) - py(y - bh / 2 - kerb));
-      g.fillStyle = '#555c69';
+      g.fillStyle = '#9c8c7c';
       g.fillRect(px(x - bw / 2), py(y - bh / 2), px(x + bw / 2) - px(x - bw / 2), py(y + bh / 2) - py(y - bh / 2));
     }
     // lane markings and street lights along the street centres
-    g.strokeStyle = 'rgba(255,214,120,0.55)'; g.lineWidth = 1; g.setLineDash([3, 4]);
-    for (let gx = -5; gx <= 5; gx++) { const x = px((gx + 0.5) * CITY.sx); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
-    for (let gy = -6; gy <= 6; gy++) { const y = py((gy + 0.5) * CITY.sy); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    g.strokeStyle = 'rgba(255,240,215,0.6)'; g.lineWidth = 1; g.setLineDash([3, 4]);
+    for (let gx = -nx; gx <= nx; gx++) { const x = px((gx + 0.5) * G.sx); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+    for (let gy = -ny; gy <= ny; gy++) { const y = py((gy + 0.5) * G.sy); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
     g.setLineDash([]);
-    for (let gx = -5; gx <= 5; gx++) for (let gy = -6; gy <= 6; gy++) {
+    for (let gx = -nx; gx <= nx; gx++) for (let gy = -ny; gy <= ny; gy++) {
       if (r() < 0.5) continue;
-      g.fillStyle = `rgba(255,${225 + r() * 30},${170 + r() * 60},0.85)`;
-      g.fillRect(px((gx + 0.5) * CITY.sx) - 1, py(gy * CITY.sy) - 1, 2, 2);
+      g.fillStyle = `rgba(255,${215 + r() * 30},${150 + r() * 60},0.85)`;
+      g.fillRect(px((gx + 0.5) * G.sx) - 1, py(gy * G.sy) - 1, 2, 2);
     }
-    hexPath(g, w, h, 4); g.lineWidth = 8; g.strokeStyle = 'rgba(18,22,30,0.9)'; g.stroke();
+    hexPath(g, w, h, 4 * w / 256); g.lineWidth = 8 * w / 256; g.strokeStyle = 'rgba(40,28,20,0.9)'; g.stroke();
   });
 }
 // The owner's marker spot (board units, hex-local) -- the same on every tile;
@@ -222,16 +224,20 @@ export function clearingTex(kind) {
 }
 // building skins, tiled by world size (repeat wrapping): masonry facade with
 // windows, and a blue glass curtain wall; the emissive twins light windows
+// The classic city's "sandstone & teal" look (owner 10-10, after two review rounds: the night-time skyline read almost
+// black, the daylight one too grey): warm sand panels that belong on Mars, deep teal windows and glass; the emissive
+// maps carry a faint self-lit panel, since most of a city is wall in the towers' shade under a low ambient light (halved,
+// with the sand 8 % deeper, on the owner's "the cities can go slightly darker")
 export function facadeTex(emissive) {
   const t = canvasTex(64, 128, (g, w, h) => {
     const r = srand(8);
-    g.fillStyle = emissive ? '#000' : '#c9ced6'; g.fillRect(0, 0, w, h);
+    g.fillStyle = emissive ? '#25201c' : '#d6c5ae'; g.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 16) {
-      if (!emissive) { g.fillStyle = 'rgba(60,66,80,0.35)'; g.fillRect(0, y + 14, w, 2); }       // floor slab line
+      if (!emissive) { g.fillStyle = 'rgba(120,80,50,0.3)'; g.fillRect(0, y + 14, w, 2); }       // floor slab line
       for (let x = 2; x < w; x += 8) {
-        const lit = r() < 0.3;
-        if (emissive) { if (lit) { g.fillStyle = r() < 0.2 ? '#dff0ff' : `hsl(${34 + r() * 16},100%,${58 + r() * 18}%)`; g.fillRect(x, y + 4, 5, 8); } }
-        else { g.fillStyle = `hsl(${208 + r() * 12},${25 + r() * 20}%,${26 + r() * 16}%)`; g.fillRect(x, y + 4, 5, 8); }
+        const lit = r() < 0.18;
+        if (emissive) { if (lit) { g.fillStyle = r() < 0.3 ? '#eaf6ff' : `hsl(${40 + r() * 10},100%,${70 + r() * 12}%)`; g.fillRect(x, y + 4, 5, 8); } }
+        else { g.fillStyle = `hsl(${183 + r() * 8},45%,${28 + r() * 10}%)`; g.fillRect(x, y + 4, 5, 8); }
       }
     }
   });
@@ -241,13 +247,13 @@ export function facadeTex(emissive) {
 export function glassTex(emissive) {
   const t = canvasTex(64, 128, (g, w, h) => {
     const r = srand(12);
-    if (emissive) { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); }
-    else { const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, '#5b86b8'); gr.addColorStop(0.5, '#9cc2e8'); gr.addColorStop(1, '#4d76a8'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }
+    if (emissive) { g.fillStyle = '#101d1e'; g.fillRect(0, 0, w, h); }
+    else { const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, '#2f9aa0'); gr.addColorStop(0.5, '#86d8d2'); gr.addColorStop(1, '#23868c'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }
     for (let y = 0; y < h; y += 8) for (let x = 0; x < w; x += 8) {
-      if (emissive) { if (r() < 0.16) { g.fillStyle = r() < 0.5 ? '#cfe4ff' : '#ffe2b0'; g.fillRect(x + 1, y + 1, 6, 5); } }
-      else { g.fillStyle = `rgba(20,40,70,${0.1 + r() * 0.25})`; g.fillRect(x + 1, y + 1, 6, 6); }
+      if (emissive) { if (r() < 0.08) { g.fillStyle = r() < 0.5 ? '#cfe4ff' : '#ffe2b0'; g.fillRect(x + 1, y + 1, 6, 5); } }
+      else { g.fillStyle = `rgba(10,50,55,${0.08 + r() * 0.15})`; g.fillRect(x + 1, y + 1, 6, 6); }
     }
-    if (!emissive) { g.fillStyle = 'rgba(210,225,240,0.55)'; for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 1, h); for (let y = 0; y < h; y += 8) g.fillRect(0, y, w, 1); }
+    if (!emissive) { g.fillStyle = 'rgba(245,250,255,0.7)'; for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 1, h); for (let y = 0; y < h; y += 8) g.fillRect(0, y, w, 1); }
   });
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;

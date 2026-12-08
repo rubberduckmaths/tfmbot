@@ -15,11 +15,22 @@ let reloaded = false, shownBefore = [];
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const VP = process.env.VIEWPORT ? process.env.VIEWPORT.split('x').map(Number) : [1440, 900];
 const page = await browser.newPage({ viewport: { width: VP[0], height: VP[1] }, ...(process.env.MOBILE ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
-if (REPLAY_CHECK) await page.addInitScript(() => {
-  window.__shown = [];
+// the answers sent, by kind (place: a move whose hexes were picked one at a time, S172; placeHexes: how many)
+await page.addInitScript(() => {
+  window.__ans = {};
   let app;
   Object.defineProperty(window, 'app', { configurable: true, get: () => app, set: (a) => {
     app = a;
+    const answer = a.answer.bind(a);
+    a.answer = (m) => { window.__ans[m.a] = (window.__ans[m.a] || 0) + 1; if (m.a === 'place') window.__ans.placeHexes = (window.__ans.placeHexes || 0) + (m.picks || []).length; return answer(m); };
+  } });
+});
+if (REPLAY_CHECK) await page.addInitScript(() => {
+  window.__shown = [];
+  let app;
+  const prev = Object.getOwnPropertyDescriptor(window, 'app');
+  Object.defineProperty(window, 'app', { configurable: true, get: () => app, set: (a) => {
+    app = a; prev?.set?.(a);
     const present = a.present.bind(a);
     a.present = async (m) => { const r = await present(m); window.__shown.push({ view: JSON.parse(JSON.stringify(a.view)), undone: !!m.undone }); return r; };
   } });
@@ -43,8 +54,17 @@ while (Date.now() - t0 < maxMin * 60e3) {
     return { k: v.pending.kind, p: v.pending.player, human: v.human, gen: v.gen, confirm: a.awaitingConfirm, presenting: a.presenting, q: a.queue.length, flow: !!a.flow, modal: !document.querySelector('#modal').classList.contains('hidden'), hl: [...a.board.highlighted], canUndo: a.canUndo, moves: v.moves, vp: v.players.map((p) => p.vp.total) };
   });
   if (!st) continue;
-  if (st.k === 9) { console.log('GAME OVER gen', st.gen, 'vp', st.vp, 'human', st.human); if (REPLAY_CHECK) await replayCheck(); break; }
+  if (st.k === 9) {
+    console.log('GAME OVER gen', st.gen, 'vp', st.vp, 'human', st.human);
+    // the game-over screen: the game's seed and its two links (chrome.js seedEnd)
+    const se = await page.waitForFunction(() => document.querySelectorAll('#modal:not(.hidden) .seedend a[href*="seed="]').length === 2, null, { timeout: 30000 }).then(() => true, () => false);
+    console.log(se ? 'SEED LINKS ok' : 'SEED LINKS FAIL'); if (!se) process.exitCode = 1;
+    console.log('WIN CHART points', await page.evaluate(() => document.querySelectorAll('#modal .winchart circle').length));   // (info: desktop, the meter's readings)
+    if (REPLAY_CHECK) await replayCheck(); break;
+  }
   if (st.presenting || st.q) continue;
+  // a public reveal tray (Experimental Forest...) holds the player's next decision until dismissed
+  if (await page.evaluate(() => { const b = document.querySelector('#flyer .rvtray.sticky .rvdismiss'); if (b && !b.closest('.rvtray').dataset.out) { b.click(); return true; } return false; })) continue;
   if (RELOAD_GEN && !reloaded && st.gen >= RELOAD_GEN && st.p === st.human && !st.confirm && !st.modal && !st.flow) {
     reloaded = true;
     if (REPLAY_CHECK) shownBefore = await page.evaluate(() => window.__shown);
@@ -156,6 +176,7 @@ async function replayCheck() {
   if (bad >= 0) process.exitCode = 1;
   console.log('REPLAY_ID=' + id);
 }
+console.log('answers by kind', JSON.stringify(await page.evaluate(() => window.__ans).catch(() => null)));
 console.log('human actions', acts, 'hex clicks', hexClicks, 'covered picks (API)', hexApi, JSON.stringify(covers), 'undos', undos, 'decisions by kind', JSON.stringify(stats), 'minutes', ((Date.now() - t0) / 60e3).toFixed(1));
 console.log([...new Set(errs)].filter((e) => !e.includes('GPU stall') && !e.includes('THREE.Clock')).slice(0, 30).join('\n'));
 await page.screenshot({ path: 'build/e2e_end.png' });

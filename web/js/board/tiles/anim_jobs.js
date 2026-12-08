@@ -198,7 +198,7 @@ export class TileAnimJobs {
     if (this.calmMotion()) return;
     const k = this.kOf(cell), up = cell.up, E = cell.east, N = cell.north, low = gfx.low;
     const grp = new THREE.Group(); grp.position.copy(this.b.frameAt(cell, x, z, 0.07, true).p).sub(cell.center); g.add(grp);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true }));
     ring.quaternion.setFromUnitVectors(new V3(0, 0, 1), up); ring.position.copy(up).multiplyScalar(0.022 * k); ring.renderOrder = 5;
     grp.add(ring);
     const puff = (color, add) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex ||= this.b.glowTex('#ffffff'), color, transparent: true, opacity: 0, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false })); grp.add(sp); return sp; };

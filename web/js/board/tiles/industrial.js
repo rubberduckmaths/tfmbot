@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from '../../../vendor/BufferGeometryUtils.js';
 import { gfx } from '../quality.js';
 import { BALL, BALL2, BOX, Kit, TAU, V3, _c, capsuleX, clamp01, fbm2, hash2, lathe, vnoise } from './kit.js';
+import { adoptUber } from './uber.js';
+import { twoSided } from '../matnorm.js';
 
 export class IndustrialArt {
   // ================================================================ Industrial Center / mining tiles: detail and motion
@@ -69,6 +71,7 @@ float imN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 }`);
     };
     m.customProgramCacheKey = () => 'imSurf';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     m.userData.imSurf = true;
     this.own(m, base === 'metal' ? 1 : 0.55);
     return this.mats[key] = m;
@@ -110,6 +113,7 @@ float imN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   diffuseColor.rgb *= f; }`);
     };
     m.customProgramCacheKey = () => 'imFlick';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     m.userData.shared = true; m.userData.imFlick = true;
     return this.mats.imFlick = m;
   }
@@ -117,7 +121,8 @@ float imN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   // the part's colour is the ore's. Also a falling stream of ore (along = down).
   imBelt() {
     if (this.mats.imBelt) return this.mats.imBelt;
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide });
+    // (seen from both sides: the belt's geometry has both, imBeltGeo -- not a double-sided program of its own)
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05 });
     m.onBeforeCompile = (s) => {
       s.uniforms.uTime = this.time;
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aImB; varying vec2 vImB;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvImB = aImB;');
@@ -131,6 +136,7 @@ float imN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   diffuseColor.rgb = mix(vec3(0.07, 0.07, 0.075), diffuseColor.rgb * (0.72 + 0.56 * mix(0.5, h2, aa)), ore); }`);
     };
     m.customProgramCacheKey = () => 'imBelt';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 0.4);
     return this.mats.imBelt = m;
   }
@@ -141,7 +147,7 @@ float imN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     const uv = g.attributes.uv, n = uv.count, B = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) { B[i * 2] = uv.getX(i) * L; B[i * 2 + 1] = uv.getY(i) * 2 - 1; }
     g.setAttribute('aImB', new THREE.BufferAttribute(B, 2));
-    return g.rotateZ(Math.atan2(dy, Math.hypot(dx, dz))).rotateY(-Math.atan2(dz, dx)).translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+    return twoSided(g).rotateZ(Math.atan2(dy, Math.hypot(dx, dz))).rotateY(-Math.atan2(dz, dx)).translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);   // (both sides: imBelt)
   }
   // parts moved on the GPU: imMove tags what fn() adds to K (any key: imAnimMat('std' | 'glow')), imAnimEmit
   // drapes them; kind 0 shuttles along dir with a dwell at each end, 1 spins about the axis dir through the
@@ -163,6 +169,7 @@ vec3 imRot(vec3 v, vec3 a, float c, float s){ return v * c + cross(a, v) * s + a
 { ${calc} if (imK < 0.5) transformed += aImD.xyz * smoothstep(-0.75, 0.75, sin(imT)); else transformed = aImC.xyz + imRot(transformed - aImC.xyz, imAx, imCo, imSi); }`);
     };
     m.customProgramCacheKey = () => 'imAnim:' + base;
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     if (base === 'glow') m.userData.shared = true; else this.own(m, 0.8);
     return this.mats[key] = m;
   }
@@ -251,6 +258,7 @@ vec3 imRot(vec3 v, vec3 a, float c, float s){ return v * c + cross(a, v) * s + a
 }`);
     };
     m.customProgramCacheKey = () => 'imGround';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 0.55);
     return this.mats[key] = m;
   }
@@ -364,28 +372,42 @@ vec3 imRot(vec3 v, vec3 a, float c, float s){ return v * c + cross(a, v) * s + a
     K.box(FL, (X, Yy) => _c.setRGB(1, Math.max(0.12, 0.5 - Yy * 8), 0.07), tw[0], 0.001, tw[1] + 0.0396, 0.02, 0.028, 0.0015);
     Kb.add('beam', new THREE.PlaneGeometry(0.05, 0.05, 1, 6).rotateX(-Math.PI / 2), (X, Yy, Z) => _c.setRGB(1, 0.38, 0.08).multiplyScalar(2.4 * clamp01(1 - (Z - tw[1] - 0.0375) / 0.05) ** 2), [tw[0], 0.0015, tw[1] + 0.0625]);
     for (let i = 0; i < 3; i++) K.box('glow', 0xffd8a0, tw[0] - 0.02 + i * 0.02, 0.095, tw[1] + 0.0385, 0.01, 0.012, 0.002);
-    this.imKind(K, 3, () => { this.strut(K, Mt, 0x7a5e4a, [0.078, 0.11, -0.25], [0.112, 0.2, -0.325], 0.009, 8); });
-    // ---- smokestacks: concrete, tapered, red/white bands at the top, a gallery, a red light
+    this.imKind(K, 3, () => { this.strut(K, Mt, 0x7a5e4a, [0.078, 0.11, -0.25], [0.12, 0.2, -0.34], 0.009, 8); });   // (its open end inside the stack)
+    // ---- smokestacks: tall concrete tubes, tapered, red/white bands at the top under a steel lip, a gallery, a
+    // red light. Open: a sooty flue inside, down to a dark floor. One lathe each, up the outside, over the lip and
+    // down the flue (the band edges are rows a hair apart, so the colours change sharply and each band stands proud)
     const stacks = [[0.12, -0.34, 0.42], [0.2, -0.3, 0.36], [0.07, -0.02, 0.3]];
+    const sR0 = 0.026, sR1 = 0.018, sT = 0.003, sE = 0.0008, sL = 0.0012, eps = 0.0004;
     for (const [x, z, h] of stacks) {
-      this.imKind(K, 2, () => K.cyl(S, 0xc8c0b4, x, 0, z, 0.03, 0.02, h, 20));
-      for (let i = 0; i < 3; i++) K.cyl(S, i % 2 ? 0xf2f2ee : 0xc8281e, x, h - 0.06 + i * 0.02, z, 0.0205 + (2 - i) * 0.001, 0.0203, 0.02, 20);
-      K.add(Mt, new THREE.TorusGeometry(0.021, 0.004, 6, 20).rotateX(Math.PI / 2), trim, [x, h, z]);
-      const gy = h * 0.62, gr = 0.03 - 0.01 * 0.62;
+      const r = (y) => sR0 + (sR1 - sR0) * y / h, b0 = h - 0.06, b1 = h - 0.04, b2 = h - 0.02, fl = h - 0.04;
+      const pr = [[sR0, 0], [r(b0), b0], [r(b0) + sE, b0 + eps], [r(b1) + sE, b1], [r(b1) + sE, b1 + eps], [r(b2) + sE, b2], [r(b2) + sE, b2 + eps], [sR1 + sE, h - 0.005],
+        [sR1 + sE + sL, h - 0.0045], [sR1 + sE + sL, h], [sR1 - sT, h], [sR1 - sT, h - 0.004], [sR1 - sT - 0.001, fl], [0, fl]];
+      const col = (X, Yy, Z) => {
+        const d = Math.hypot(X - x, Z - z);
+        if (Yy > h - 1e-5 || (Yy > h - 0.0047 && d > sR1 + sE + 0.0005)) return _c.set(0x8a8e96);                                          // the lip
+        if (d < r(Yy) - sT * 0.5) return _c.setRGB(0.05, 0.045, 0.04).multiplyScalar(1 + 2.5 * clamp01((Yy - fl) / 0.03));               // the flue: soot
+        return _c.set(Yy < b0 + eps / 2 ? 0xc8c0b4 : Yy < b1 + eps / 2 ? 0xc8281e : Yy < b2 + eps / 2 ? 0xf2f2ee : 0xc8281e).multiplyScalar(1 - 0.4 * clamp01((Yy - b2) / 0.02));   // (soot on the top band)
+      };
+      this.imKind(K, 2, () => K.add(S, lathe(pr, low ? 14 : 20), col, [x, 0, z]));
+      const gy = h * 0.62, gr = r(gy);
       K.cyl(Mt, 0x4a4e54, x, gy, z, gr + 0.008, gr + 0.008, 0.0016, 20);
       if (!low) K.add(Mt, new THREE.TorusGeometry(gr + 0.0075, 0.0009, 4, 24).rotateX(Math.PI / 2), 0x8a8e96, [x, gy + 0.007, z]);
-      K.add('blink', BALL, 0xffffff, [x + 0.022, h - 0.01, z], [0, 0, 0], 0.006);
+      K.add('blink', BALL, 0xffffff, [x + sR1 + 0.003, h - 0.01, z], [0, 0, 0], 0.006);
     }
-    // ---- the cooling tower: a concrete shell on a ring of raking columns over its basin, steaming
-    const ct = [0.32, -0.1];
+    // ---- the cooling tower: a hyperboloid concrete shell on a ring of raking columns over its basin, steaming.
+    // Open at the top: a lip round the rim, the shell's inner face darkening down to the drift deck, so from above
+    // it reads as a ring round a dark throat (one lathe up the outside and over the rim, one down the inside)
+    const ct = [0.32, -0.1], cR = (y) => 0.062 * Math.sqrt(1 + ((y - 0.165) / 0.1114) ** 2), cT = 0.006, cH = 0.23, cSeg = low ? 28 : 36, rTop = cR(cH), deckY = 0.15;
+    const cOut = [...[0.024, 0.07, 0.12, 0.165, 0.2, cH].map((y) => [cR(y), y]), [rTop + 0.004, cH + 0.001], [rTop + 0.004, cH + 0.006], [rTop - cT, cH + 0.006]];
+    const cIn = [[rTop - cT, cH + 0.006], ...[cH - 0.004, 0.2, 0.165, 0.12, 0.024].map((y) => [cR(y) - cT, y])];
     this.imKind(K, 2, () => {
-      K.add(S, lathe([[0.1, 0.018], [0.086, 0.07], [0.068, 0.155], [0.07, 0.2], [0.077, 0.23]], 40), 0xb8b2a6, [ct[0], 0, ct[1]]);
-      const nc = low ? 12 : 24;
-      for (let i = 0; i < nc; i++) { const a = i / nc * TAU, b = a + (i % 2 ? 1 : -1) * TAU / nc; this.strut(K, S, 0xa8a296, [ct[0] + Math.cos(b) * 0.1, 0, ct[1] + Math.sin(b) * 0.1], [ct[0] + Math.cos(a) * 0.099, 0.02, ct[1] + Math.sin(a) * 0.099], 0.0028, 5); }
+      K.add(S, lathe(cOut, cSeg), (X, Yy) => _c.set(0xb8b2a6).multiplyScalar(Yy > cH + 0.0005 ? 1 : 1.04 - 0.26 * clamp01((Yy - 0.17) / 0.06) ** 1.5), [ct[0], 0, ct[1]]);
+      K.add(S, lathe(cIn, cSeg), (X, Yy) => _c.set(0xb8b2a6).multiplyScalar(Yy > cH + 0.004 ? 1 : 0.26 + 0.42 * clamp01((Yy - deckY) / (cH - deckY))), [ct[0], 0, ct[1]]);
+      const nc = low ? 12 : 24, rb = cR(0.024) - cT * 0.5;                                    // (their heads under the shell's foot)
+      for (let i = 0; i < nc; i++) { const a = i / nc * TAU, b = a + (i % 2 ? 1 : -1) * TAU / nc; this.strut(K, S, 0xa8a296, [ct[0] + Math.cos(b) * 0.1, 0, ct[1] + Math.sin(b) * 0.1], [ct[0] + Math.cos(a) * rb, 0.024, ct[1] + Math.sin(a) * rb], 0.0028, 5); }
     });
-    K.add(Mt, new THREE.TorusGeometry(0.077, 0.0025, 6, 40).rotateX(Math.PI / 2), 0x9a948a, [ct[0], 0.23, ct[1]]);
+    K.add(S, new THREE.CircleGeometry(cR(deckY) - cT + 0.002, cSeg).rotateX(-Math.PI / 2), (X, Yy, Z) => _c.setRGB(0.055, 0.06, 0.066).multiplyScalar(1 - 0.75 * clamp01(Math.hypot(X - ct[0], Z - ct[1]) / 0.05)), [ct[0], deckY, ct[1]]);   // the drift deck, misty in the middle
     K.add(S, new THREE.CircleGeometry(0.096, 32).rotateX(-Math.PI / 2), 0x2c3a40, [ct[0], 0.004, ct[1]]);                    // the basin
-    K.add('glow', new THREE.RingGeometry(0.01, 0.07, 24).rotateX(-Math.PI / 2), 0x402818, [ct[0], 0.15, ct[1]]);
     // ---- the tank farm: welded tanks with roof rails and ladders in low bund walls, a gas sphere on legs
     for (const [x, z, s] of [[0.39, 0.02, 0.8], [0.17, 0.3, 0.85]]) {
       if (this.env.inClearing(x, z, 0.02) || this.edgeDist(x, z) < 0.045 * s + 0.012) continue;
@@ -504,8 +526,8 @@ vec3 imRot(vec3 v, vec3 a, float c, float s){ return v * c + cross(a, v) * s + a
     for (const m of this.emit(Kb, ctx, { shadow: false })) m.renderOrder = 7;
     if (!low) for (const m of this.imAnimEmit(A, ctx)) m.castShadow = false;
     const soot = 0.35 + 0.35 * clamp01((this.st.gen - 1) / 8);
-    this.puffs(ctx, [...stacks.map(([x, z, h], i) => ({ x, z, y: h + 0.01, n: 9, life: 6, rise: 0.22, size: 0.12, col: i === 0 ? [0.26, 0.25, 0.25, soot + 0.1] : [0.34, 0.33, 0.32, soot], drift: [0.2, 0.02], jit: 0.01 })),
-      { x: ct[0], z: ct[1], y: 0.24, n: 8, life: 5, rise: 0.35, size: 0.15, col: [0.96, 0.96, 0.96, 0.42], drift: [0.1, -0.05], jit: 0.04 },
+    this.puffs(ctx, [...stacks.map(([x, z, h], i) => ({ x, z, y: h - 0.004, n: 9, life: 6, rise: 0.22, size: 0.12, col: i === 0 ? [0.26, 0.25, 0.25, soot + 0.1] : [0.34, 0.33, 0.32, soot], drift: [0.2, 0.02], jit: 0.01 })),
+      { x: ct[0], z: ct[1], y: 0.215, n: 8, life: 5, rise: 0.35, size: 0.15, col: [0.96, 0.96, 0.96, 0.42], drift: [0.1, -0.05], jit: 0.04 },
       ...(low ? [] : [[-0.03, -0.2], [-0.03, -0.13]].map(([x, z]) => ({ x, z, y: ah + 0.07, n: 3, life: 3.5, rise: 0.08, size: 0.05, col: [0.92, 0.9, 0.88, 0.3], drift: [0.05, 0], jit: 0.005 }))),
       ...(low ? [] : [{ x: tw[0], z: tw[1] + 0.045, y: 0.01, n: 3, life: 3, rise: 0.05, size: 0.04, col: [1, 0.62, 0.3, 0.22], drift: [0.01, 0.02], jit: 0.01 }])]);
     this.emblem(ctx, 'industrial_center', -0.25, 0.08, 0.28, 0.28);

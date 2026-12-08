@@ -1,0 +1,329 @@
+// replay_rebuild.js -- "What would TFMBot pick?" at a step of a replay (replay.js 💡, worker.js 'rp*' messages).
+//
+// A replay holds the VIEWS of a game, never engine states, and TFMBot can only be asked about an engine state (the
+// session snapshot the bot server searches). So the state is rebuilt: this build's engine deals the same game again
+// (the replay's seed, map and seat order), then every recorded step is played into it, in order --
+//   - the player's own steps with the answer they sent (step.ans: the worker's answer messages, the same calls);
+//   - TFMBot's steps (and a player's step recorded without its answer: "play for me") worked out from what the
+//     views show: its move found in its legal list (the next view's last.act), its draft pick, the corporation,
+//     preludes and cards of its setup, the cards of its research buy and how it paid (the hand and stock once the
+//     research is over), and the choices its nets made inside a move on the server -- a Mars University discard, the
+//     cards a look keeps -- stated to this engine (csrc/tw_api.c tw_rp_trig) --
+//   and after every step the rebuilt view is checked against the recorded one (viewKey: the board, every player's
+//   cards and stocks, the deck, the pending decision). The first difference -- a replay from an older build, whose
+//   engine dealt or played differently -- ends the rebuild there: the positions before it can still be asked about,
+//   the ones from it on cannot ("not available"). A recording without its seed, begun mid-game (partial), cut by a
+//   reload or redacted to one seat cannot be rebuilt at all.
+// The rebuild keeps a snapshot every EVERY steps and every step's answer, so the state at any position is one
+// restore and at most EVERY - 1 answers away. No DOM: the worker runs it, and so do the node tests.
+import { D, AK, trigLater } from '../protocol.js';
+
+export const EVERY = 8;
+
+// The parts of a view that a rebuilt game must reproduce exactly. Leaves out what is derived (milestone / award
+// standings, tags, VP breakdowns) and what only says how the move list looks (its size, a move's fz / atk notes),
+// so an engine release that changes a list's presentation, not the game, does not stop older replays
+export function viewKey(v) {
+  const pd = v.pending || {}, L = v.last || {};
+  return JSON.stringify([
+    v.gen, v.phase, v.active, v.an, v.passed, v.first, v.human, v.map, v.deck, v.discard, v.temp, v.oxy, v.oceans, v.stage, v.moves,
+    v.tiles, v.claims, v.order, (v.ms || []).map((m) => m.owner), (v.aw || []).map((w) => w.funder), v.bought ?? null, v.fizzle ?? null,
+    (v.players || []).map((p) => [p.corp, p.tr, p.res, p.prod, p.hand, p.played, p.events, p.preludes, p.cres, p.act]),
+    [pd.kind, pd.player, pd.cards ?? null, pd.tile ?? null, pd.spaces ?? null, pd.keep ?? null],
+    [L.kind, L.player, L.card, L.space],
+  ]);
+}
+// a trigger choice the player is asked (Olympus Conference, Viral Enhancers): the session already applied the engine's
+// pick, its +1 resource, and the page shows -- and so records -- the count from before the choice (app.js preChoice,
+// since f5a10cb; with the same card's firings still to come taken off too since the owner's two-tag report -- older
+// recordings took off this one only). The engine's view as such a recording shows it, to check against: [] when
+// there is nothing to take off. (By the trigger's effect, as the page goes by the card: 12 Olympus Conference: on the
+// card itself; 11 Viral Enhancers: on the card played; 9 Mars University: no resource.)
+export function preChoice(v) {
+  const pd = v?.pending, tg = pd?.trig;
+  if (!tg || pd.kind !== D.TRIGGER || pd.player !== v.human) return [];
+  const card = tg.e === 12 ? tg.src : tg.e === 11 ? tg.card : null, p = v.players?.[v.human];
+  if (card == null || !(p?.cres?.[card] > 0)) return [];
+  const off = (k) => { const players = v.players.slice(); players[v.human] = { ...p, cres: { ...p.cres, [card]: Math.max(0, p.cres[card] - k) } }; return { ...v, players }; };
+  const later = trigLater(tg);
+  return later ? [off(1 + later), off(1)] : [off(1)];
+}
+// the rebuild engine's rules (tw_api tw_rp_compat): bit 1, the bot-only list filters off (S176, S187: moves a recorded
+// bot made before them); bit 2, tm-app's Hired Raiders rule for a game recorded before tfmbot.com's strict one (S175b,
+// live 2026-10-04 01:49Z: its bot could still target itself or take nothing)
+export const HR_STRICT_SINCE = '2026-10-04T01:49';
+// [S234] Viral Enhancers' choice + the card-play trigger order went on then: a game recorded before rebuilds without (bit 4)
+export const S234_SINCE = '2026-10-11T02:23';
+// [S227] a setup Ecology Experts / Eccentric Sponsor with no playable card fizzles (+15 M-euro): a game recorded before
+// rebuilds with the old setup (bit 8). S227_SINCE = the moment this went live (set at deploy)
+export const S227_SINCE = '2026-10-11T17:51';
+// [S245] a deck reshuffle seeded from the game's secret (tw_api tw_reshuffle_salt_of): a game recorded before rebuilds its
+// reshuffles the old way (bit 16). S245_SINCE = the moment this went live (set at deploy)
+export const S245_SINCE = '2026-10-11T23:04';
+// [OLYMPUS-ORDER] the player's Olympus Conference / Mars University prompts come before a look-and-keep (Invention Contest): a
+// game recorded before asked the keep first (bit 32). KEEP_ORDER_SINCE = the moment this went live (set at deploy)
+export const KEEP_ORDER_SINCE = '2026-10-15T00:31';
+// [S259] CEO's Favorite Project playable with no card holding a resource (BGA; owner 10-16): a game recorded before rebuilds
+// with tm-app's rule, no untargeted play (bit 64). CEO_SINCE = the moment this went live (set at deploy)
+export const CEO_SINCE = '2026-10-16T20:40';
+// [F198] the card-rule fixes (tw_api TW_F198_MASK): a game recorded before rebuilds at mask 0 (bit 128). F198_SINCE = the
+// moment the mask went nonzero -- SET AT DEPLOY (until then the mask is 0 and the bit changes nothing)
+export const F198_SINCE = '2026-11-11T16:32';
+// [F201] the reserve-metal legal rule (tfmc f201port, fix bit 0x400): a game recorded before rebuilds without that bit, at mask
+// 639 (bit 1024). F201_SINCE = the moment the mask went 1663 -- SET AT DEPLOY (until then the bit changes nothing)
+export const F201_SINCE = '2026-11-19T03:10';
+// [SETUPBUD1] the set-up purchase is paid from the corporation's own M-euro (PhoboLog keeps at most 7): a game recorded
+// before rebuilds with the rule off (bit 2048; its bot could keep 8-9 and start below 0). Not a switch bit: the set-up is a
+// game's first decision, and the rule off accepts everything the rule on does. SETUPBUD_SINCE = set at deploy
+export const SETUPBUD_SINCE = '2026-12-07T03:26';
+// the rule bits a game can cross while it is played (begun before the switch, played on after it): S234 (4), S259 (64), F198 (128), F201 (1024)
+const SWITCH_BITS = 4 | 64 | 128 | 1024;
+export const rebuildMode = (created) => { const c = typeof created === 'string' && created ? created : ''; return 1 | (c && c < HR_STRICT_SINCE ? 2 : 0) | (c && c < S234_SINCE ? 4 : 0) | (c && c < S227_SINCE ? 8 : 0) | (c && c < S245_SINCE ? 16 : 0) | (c && c < KEEP_ORDER_SINCE ? 32 : 0) | (c && c < CEO_SINCE ? 64 : 0) | (c && c < F198_SINCE ? 128 : 0) | (c && c < F201_SINCE ? 1024 : 0) | (c && c < SETUPBUD_SINCE ? 2048 : 0); };
+// where two views first differ (a mismatch report): the first top-level part of viewKey that is not equal
+const KEY_PARTS = ['gen', 'phase', 'active', 'an', 'passed', 'first', 'human', 'map', 'deck', 'discard', 'temp', 'oxy', 'oceans', 'stage', 'moves',
+  'tiles', 'claims', 'order', 'ms', 'aw', 'bought', 'fizzle', 'players', 'pending', 'last'];
+export function viewDiff(a, b) {
+  const x = JSON.parse(viewKey(a)), y = JSON.parse(viewKey(b));
+  for (let i = 0; i < KEY_PARTS.length; i++) if (JSON.stringify(x[i]) !== JSON.stringify(y[i])) return `${KEY_PARTS[i]}: ${JSON.stringify(x[i]).slice(0, 160)} vs ${JSON.stringify(y[i]).slice(0, 160)}`;
+  return '';
+}
+
+// a move as the engine lists it, by what it does (the keys a replay keeps: replay_codec.js sanitizeReplay's action)
+const ACT_KEYS = ['k', 'card', 'sp', 'ma', 'space', 'xs', 'bocean', 'bocean2', 'or', 'rtc', 'rtc2', 'atp', 'steal', 'stealn', 'atc', 'pss', 'disc', 'ai', 'spend', 'rfc', 'buy', 'var', 'pt', 'free', 'burn', 'vp'];
+const HEX_KEYS = new Set(['space', 'xs', 'bocean', 'bocean2']);
+const payKey = (p) => (p ? [p.mc || 0, p.steel || 0, p.ti || 0, p.heat || 0, (p.crp || []).map((c) => [c.card, c.res, c.n, c.v])] : [0, 0, 0, 0, []]);
+export function actKey(a, { hexes = true, pay = true } = {}) {
+  return JSON.stringify([...ACT_KEYS.map((k) => (!hexes && HEX_KEYS.has(k) ? null : a?.[k] ?? null)), pay ? payKey(a?.pay) : null]);
+}
+const hexesOf = (a) => [a.space, ...(a.xs || []), a.bocean, a.bocean2].filter((s) => s != null && s >= 0);
+// a payment as the worker's 'pay' answer takes it (k: the first card resource spent)
+const payAns = (p) => { const c = (p?.crp || []).find((x) => x.v > 0 && x.n > 0); return { mc: p?.mc || 0, steel: p?.steel || 0, ti: p?.ti || 0, heat: p?.heat || 0, k: c ? c.n : 0 }; };
+
+// cards in `after` that `before` did not have (as many times as they were added), in `after`'s order
+function added(before, after) {
+  const left = (before || []).slice();
+  return (after || []).filter((c) => { const j = left.indexOf(c); if (j >= 0) { left.splice(j, 1); return false; } return true; });
+}
+
+export class ReplayRebuild {
+  // E: the engine --
+  //   newGame(seed: decimal string, humanFirst: 0|1, map)   view() -> view object   legal() -> the legal list
+  //   answer(ans) -> rc (the worker's answer messages)     place(idx, pay, picks) -> the next hex ({done} | {err} | {cand})
+  //   snapshot() -> bytes   restore(bytes)   trig(cards | null, nmu) -> tw_rp_trig   bonusOcean(space) -> tw_rp_bonus_ocean
+  // rp: { views (whole, unredacted), steps ([{who, kind, ans, cut}]), seed, first (1: the human seat moved first),
+  //       partial, full }
+  constructor(E, rp) {
+    this.E = E; this.rp = rp;
+    this.V = rp.views; this.S = rp.steps; this.N = this.V.length;
+    this.off = 0;                          // 1: the recording begins after TFMBot's setup (older builds): the engine's
+                                           // own first view is position -1, and the views are indexed one on (V, S, ans)
+    this.snaps = []; this.ans = [];
+    this.ok = -1;                          // the last position whose state was rebuilt (and checked)
+    this.why = '';                         // why the rebuild stopped before the end
+  }
+
+  // the whole game, step by step; onProgress(frac) now and then (await-able: the worker yields to its messages)
+  async run(onProgress) {
+    const { E, rp } = this;
+    // (a partial recording too: one begun mid-game fails the deal check below; one cut by a reload rebuilds up to the cut)
+    if (!rp.full || !/^\d{1,20}$/.test(String(rp.seed ?? '')) || !(rp.first === 0 || rp.first === 1)) { this.why = 'no-seed'; return this; }
+    try {
+      this.mode = rebuildMode(rp.started || rp.created); this.switchAt = Infinity;   // (the game's start; created = its upload)
+      E.newGame(String(rp.seed), rp.first, this.V[0].map, this.mode);
+      const v0 = E.view();
+      if (viewKey(v0) !== viewKey(this.V[0])) {
+        // a recording whose first view came after TFMBot's setup (the bot moved before the page showed the game): the
+        // engine's own first view goes before it, and TFMBot's setup is a step like the others
+        if (!(v0.moves === 0 && this.V[0].moves === 1 && this.V[0].stage === 0 && v0.pending.player !== v0.human)) { this.why = 'deal: ' + viewDiff(v0, this.V[0]); return this; }
+        this.V = [v0, ...this.V]; this.S = [{}, { who: 'bot' }, ...this.S.slice(1)]; this.off = 1; this.N++;
+      }
+    } catch (e) { this.why = 'engine: ' + (e?.message || e); return this; }
+    this.snaps[0] = E.snapshot();
+    this.ok = this.off ? -1 : 0;
+    for (let i = 1; i < this.N; i++) {
+      let r;
+      try { r = this.step(i); } catch (e) { r = 'engine: ' + (e?.message || e); }
+      // a game begun under older rules (S234, S259's CEO's Favorite Project) and played on after the switch (a reload, or simply
+      // a long game: 2610yFkG71ybpO played an untargeted CEO after the S259 deploy): this step and the rest under the new rules,
+      // if that makes it match
+      if (r && (this.mode & SWITCH_BITS) && this.switchAt === Infinity && E.mode && i > this.off) {
+        this.switchAt = i;
+        let r2 = 'x';
+        if (this.stateAt(i - 1 - this.off)) { E.mode(this.mode & ~SWITCH_BITS); try { r2 = this.step(i); } catch (e) { r2 = 'engine: ' + (e?.message || e); } }
+        if (!r2) r = '';
+        else { this.switchAt = Infinity; E.mode(this.mode); }
+      }
+      if (r) { this.why = i <= this.off ? 'deal: ' + r : `step ${i - this.off}: ${r}`; break; }
+      this.ok = i - this.off;
+      if (i % EVERY === 0) this.snaps[i / EVERY] = E.snapshot();
+      if (onProgress && i % 25 === 0) await onProgress(i / this.N);
+    }
+    return this;
+  }
+
+  // the engine at position i (0 .. ok): the state the recorded view i shows, its decision pending. false = not rebuilt
+  stateAt(i) {
+    if (!(i >= 0 && i <= this.ok)) return false;
+    const x = i + this.off, k = Math.floor(x / EVERY);
+    this.E.restore(this.snaps[k]);
+    const modeAt = (j) => (j >= this.switchAt ? this.mode & ~SWITCH_BITS : this.mode);   // (the rules switch inside a resumed game)
+    if (this.E.mode && this.switchAt !== Infinity) this.E.mode(modeAt(k * EVERY + 1));
+    for (let j = k * EVERY + 1; j <= x; j++) {
+      if (this.E.mode && j === this.switchAt) this.E.mode(modeAt(j));
+      if (this.apply(this.ans[j]) !== 0) return false;
+    }
+    return true;
+  }
+
+  // one answer t = { ans, trig?, bo? } (trig: TFMBot's trigger choices inside its move, bo: its setup tile's bonus
+  // ocean -- what its nets chose on the server, stated for this engine: csrc/tw_api.c tw_rp_trig / tw_rp_bonus_ocean)
+  apply(t) {
+    const E = this.E;
+    if (t.noop) return 0;                              // (a reload that restored the same position: replay_rebuild step)
+    if (t.trig) E.trig([...t.trig.mu, ...t.trig.keep], t.trig.mu.length);
+    if (t.bo != null) E.bonusOcean(t.bo);
+    try { return E.answer(t.ans); } finally { if (t.trig) E.trig(null, 0); }
+  }
+
+  // play recorded step i into the engine (at position i - 1); '' = done and checked, else why not
+  step(i) {
+    const { E, V } = this, st = this.S[i] || {}, a = V[i - 1], b = V[i];
+    if (st.cut) {
+      // a reload: the view recorded after it, when it is this same position (the restored game -- the page's view may
+      // carry fields an update added: a player, 2610PV7cG0YSaV), is crossed with no answer; otherwise the rebuild ends here
+      const v = E.view();
+      if ([v, ...preChoice(v)].some((x) => viewKey(x) === viewKey(b))) { this.ans[i] = { noop: 1 }; return ''; }
+      return 'the recording was cut here';
+    }
+    const human = a.pending.player === a.human;
+    const tries = [];
+    if (human && st.ans) tries.push({ ans: st.ans });
+    const derived = this.derive(i);
+    if (human) tries.push(...derived);
+    else {
+      // TFMBot's trigger choices: the cards it kept from a look (in the order they reached its hand), the cards
+      // that left its hand other than by the move itself -- a Mars University discard, maybe of a card the move had
+      // just drawn -- or none of those
+      const p = a.pending.player, act = b.last?.act || {}, rv = b.reveal?.player === p ? b.reveal : null;
+      const keep = rv ? b.players[p].hand.filter((c) => rv.cards.some(([x, d]) => x === c && d === p)) : [];
+      const held = [...a.players[p].hand, ...(rv ? rv.cards.map(([c]) => c) : [])];
+      const gone = added(b.players[p].hand, held).filter((c) => c !== act.card && !(act.disc || []).includes(c));
+      // (and as a last resort none at all: the engine's rules-0 choices, the bot server's own fallback)
+      const trigs = [{ mu: gone, keep }, ...(gone.length ? [{ mu: [], keep }] : []), null];
+      for (const t of derived) for (const trig of trigs) tries.push(trig ? { ...t, trig } : t);
+    }
+    if (!tries.length) return `no answer for decision kind ${a.pending.kind}`;
+    const snap = tries.length > 1 ? E.snapshot() : null;
+    let last = '';
+    for (const t of tries) {
+      const rc = this.apply(t);
+      const v = rc === 0 ? E.view() : null;
+      if (v && [v, ...preChoice(v)].some((x) => viewKey(x) === viewKey(b))) { this.ans[i] = t; return ''; }
+      last = rc !== 0 ? `${t.ans.a} refused (${rc})` : viewDiff(v, b);
+      if (snap) E.restore(snap);
+    }
+    return last;
+  }
+
+  // the answers that may have made step i, from the views (TFMBot's steps; a player's without a recorded answer):
+  // [{ ans, bo? }]
+  derive(i) {
+    const V = this.V, a = V[i - 1], b = V[i], p = a.pending.player, pd = a.pending, L = b.last || {};
+    if (pd.kind === D.TILE) {
+      if (L.player !== p || L.kind !== D.TILE) {
+        // (the player's tile on a hex that grants an ocean: that ocean is asked next, and the tile's hex is the one
+        // the next step names)
+        const nx = V[i + 1];
+        return b.pending.kind === D.TILE && b.pending.player === p && nx?.last?.kind === D.TILE && nx.last.player === p ? [{ ans: { a: 'space', space: nx.last.space } }] : [];
+      }
+      // (a setup tile on a hex that grants an ocean: where that ocean went)
+      const bo = b.tiles.filter(([s]) => s !== L.space && !a.tiles.some(([s2]) => s2 === s)).map(([s]) => s);
+      return [{ ans: { a: 'space', space: L.space } }, ...bo.map((s) => ({ ans: { a: 'space', space: L.space }, bo: s }))];
+    }
+    return this.deriveAns(i).map((ans) => ({ ans }));
+  }
+  deriveAns(i) {
+    const V = this.V, a = V[i - 1], b = V[i], p = a.pending.player, pd = a.pending, L = b.last || {};
+    const mine = L.player === p;
+    switch (pd.kind) {
+      case D.SETUP: {
+        const pre = this.preludesOf(p, i), P = b.players[p], deal = a.players[p].dproj || [];
+        if (!pre || !mine) return [];
+        return [{ a: 'setup', corp: P.corp, pre, buys: P.hand.filter((c) => deal.includes(c)) }];
+      }
+      case D.DRAFT: case D.BONUS: case D.PLAY_PRELUDE: return mine && L.card >= 0 ? [{ a: 'card', card: L.card }] : [];
+      case D.RESEARCH: {
+        // (with the heat it paid, as the research's end shows it: Helion's split -- before S174 always M€ -- else the
+        // engine's own)
+        const k = this.keptOf(p, i);
+        return k ? [...(k.heat != null ? [{ a: 'research', cards: k.cards, heat: k.heat }] : []), { a: 'research', cards: k.cards }] : [];
+      }
+      // (the offered cards in the hand after it: the engine's default -- the first K -- is in the hand already at the
+      // prompt, so the cards added then missed every default card kept, and a player keeping the default refused)
+      case D.KEEP: return mine ? [{ a: 'keep', cards: (pd.cards || []).filter((c) => b.players[p].hand.includes(c)) }] : [];
+      case D.BUY: return mine && L.bought != null ? [{ a: 'buy', yes: L.bought ? 1 : 0 }] : [];
+      case D.TRIGGER: return mine && L.topt != null ? [{ a: 'trigger', opt: L.topt, ...(L.topt && L.tdisc >= 0 ? { card: L.tdisc } : {}) }] : [];
+      case D.ACTION: case D.FG: case D.PRELUDE_PLAY: return mine && L.act ? this.moveAnswers(L.act) : [];
+    }
+    return [];
+  }
+
+  // a move: its index in the pending player's legal list -- TFMBot's list carries every hex; the player's (S172) only
+  // the move, its hexes chosen one at a time (place), its payment chosen apart (pay)
+  moveAnswers(act) {
+    const L = this.E.legal(), out = [];
+    if (act.k === AK.SP && act.sp === 0 && (act.disc || []).length) return [{ a: 'sell', cards: act.disc.slice() }];
+    const full = actKey(act);
+    L.forEach((x, idx) => { if (actKey(x) === full) out.push({ a: 'action', idx }); });
+    const bare = actKey(act, { hexes: false, pay: false });
+    L.forEach((x, idx) => {
+      if (actKey(x) === full || actKey(x, { hexes: false, pay: false }) !== bare) return;
+      // the hexes the listed move already fixes (its primary space) must be the move's; the others are picked
+      if (!['space', 'bocean', 'bocean2'].every((k) => x[k] == null || x[k] === act[k]) || !(x.xs || []).every((s, j) => act.xs?.[j] === s)) return;
+      const rest = added(hexesOf(x), hexesOf(act));
+      const pay = actKey(x, { hexes: false }) === actKey(act, { hexes: false }) ? null : payAns(act.pay);
+      if (rest.length) { const picks = this.picksFor(idx, pay, rest); if (picks) out.push({ a: 'place', idx, ...(pay ? { pay } : {}), picks }); }
+      else if (pay) out.push({ a: 'pay', idx, pay });
+    });
+    return out.slice(0, 6);
+  }
+  // the hexes of a staged placement, in the order the engine asks them: each one taken from the move's own hexes
+  picksFor(idx, pay, hexes) {
+    const E = this.E;
+    const go = (picks, left) => {
+      const r = E.place(idx, pay, picks);
+      if (r.done) return left.length ? null : picks;
+      if (r.err || !r.cand) return null;
+      for (const s of new Set(left)) {
+        if (!r.cand.includes(s)) continue;
+        const j = left.indexOf(s), got = go([...picks, s], [...left.slice(0, j), ...left.slice(j + 1)]);
+        if (got) return got;
+      }
+      return null;
+    };
+    return go([], hexes.slice());
+  }
+
+  // the two preludes a seat chose at setup, in the order it resolves them: its first prelude decision lists both
+  preludesOf(p, i) {
+    for (let j = i; j < Math.min(this.N, i + 80); j++) {
+      const v = this.V[j], pd = v.pending;
+      if (pd.kind === D.PLAY_PRELUDE && pd.player === p && (pd.cards || []).length === 2) return pd.cards.slice();
+      if (v.stage === 2) break;
+    }
+    return null;
+  }
+  // the cards a seat bought at a research (its pool: the pending decision before step i): they reach its hand when
+  // everybody has bought (the research's end), in the order bought -> { cards, heat: the heat it paid with }
+  keptOf(p, i) {
+    const a = this.V[i - 1], pool = a.pending.cards || [];
+    for (let j = i; j < Math.min(this.N, i + 12); j++) {
+      const v = this.V[j];
+      if (v.phase === 1 && v.gen === a.gen) continue;            // (still the research)
+      const got = added(a.players[p].hand, v.players[p].hand).filter((c) => pool.includes(c));
+      const heat = a.players[p].res[5] - v.players[p].res[5];
+      return v.bought && v.bought[p] !== got.length ? null : { cards: got, heat: heat >= 0 && heat <= 3 * got.length ? heat : null };
+    }
+    return null;
+  }
+}

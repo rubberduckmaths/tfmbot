@@ -143,8 +143,8 @@ export class GlobeControls {
       this.ptrs.set(e.pointerId, cur);
     });
     addEventListener('keydown', (e) => {
-      if (!this.enabled || e.target.closest?.('input,select,textarea')) return;
-      const s = 40;
+      if (!this.enabled || e.defaultPrevented || e.target.closest?.('input,select,textarea')) return;
+      const s = 40;   // (defaultPrevented: a key another control took first -- the replay's ← / → step it, a player)
       if (e.key === 'ArrowLeft') this.panBy(s, 0);
       else if (e.key === 'ArrowRight') this.panBy(-s, 0);
       else if (e.key === 'ArrowUp') this.panBy(0, s);

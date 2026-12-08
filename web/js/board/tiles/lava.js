@@ -4,6 +4,7 @@ import { gfx } from '../quality.js';
 import * as THREE from 'three';
 import { mergeGeometries } from '../../../vendor/BufferGeometryUtils.js';
 import { BALL, BOX, Kit, TAU, _c, _c2, clamp01, fbm2, hash2, lathe, part, smooth } from './kit.js';
+import { adoptUber } from './uber.js';
 
 export class LavaArt {
   // Lava Flows: molten rivers braided over black basalt from a spatter cone at
@@ -32,17 +33,26 @@ export class LavaArt {
     const lvPart = (g) => { const P = g.attributes.position, uv = new Float32Array(P.count * 2); for (let i = 0; i < P.count; i++) uv.set(uvOf(P.getX(i), P.getZ(i)), i * 2); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); LV.add(M, coolAttr(g), 0xffffff, [0, 0, 0], [0, 0, 0], 1, { uv: true }); };
     // the vent: a lumpy spatter cone, oxidised red at the top, a crater lake spilling down two tongues
     const y0 = hf(vx, vz) - 0.004, prof = [[0.15, -0.004], [0.12, 0.024], [0.078, 0.062], [0.057, 0.082], [0.047, 0.08], [0.036, 0.066], [0.001, 0.058]];
-    const cone = lathe(prof, 40), CP = cone.attributes.position;
+    // (the lumps fade out toward the lip: a clean rim under the glow ring and above the crater lake -- the lumpy lip used
+    // to poke through both: owner, 'clipping at the rim')
+    const lip = (y) => 1 - smooth(0.05, 0.068, y);
+    const cone = lathe(prof, 72), CP = cone.attributes.position;
     for (let i = 0; i < CP.count; i++) {
-      const x = CP.getX(i), y = CP.getY(i), z = CP.getZ(i), a = Math.atan2(z, x), n = fbm2(Math.cos(a) * 2.5 + 7, Math.sin(a) * 2.5 + y * 25, 3) - 0.5, f = 1 + n * 0.2 * smooth(0, 0.03, y);
+      const x = CP.getX(i), y = CP.getY(i), z = CP.getZ(i), a = Math.atan2(z, x), n = (fbm2(Math.cos(a) * 2.5 + 7, Math.sin(a) * 2.5 + y * 25, 3) - 0.5) * lip(y), f = 1 + n * 0.2 * smooth(0, 0.03, y);
       CP.setXYZ(i, x * f, y * (1 + n * 0.25), z * f);
     }
     cone.computeVertexNormals();
-    K.add('matte', cone, (x, y) => _c.setRGB(0.12, 0.095, 0.085).multiplyScalar(0.8 + (y - y0) * 4).lerp(_c2.setRGB(0.3, 0.12, 0.07), smooth(0.045, 0.08, y - y0) * 0.8), [vx, y0, vz]);
+    {                                              // in the lava material, rock only (aLvC 2 + oxidation): the ground's basalt, not a flat colour
+      const ox = new Float32Array(CP.count), uv = new Float32Array(CP.count * 2);
+      for (let i = 0; i < CP.count; i++) { ox[i] = 2 + 0.95 * smooth(0.012, 0.075, CP.getY(i)); CP.setXYZ(i, CP.getX(i) + vx, CP.getY(i) + y0, CP.getZ(i) + vz); uv.set(uvOf(CP.getX(i), CP.getZ(i)), i * 2); }
+      cone.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); cone.setAttribute('aLvC', new THREE.BufferAttribute(ox, 1));
+      cone.computeVertexNormals();
+      LV.add(M, cone, 0xffffff, [0, 0, 0], [0, 0, 0], 1, { uv: true });
+    }
     K.add('glow', new THREE.TorusGeometry(0.045, 0.0035, 6, 36).rotateX(Math.PI / 2), 0xff7a22, [vx, y0 + 0.074, vz]);
     lvPart(new THREE.CircleGeometry(0.046, 28).rotateX(-Math.PI / 2).translate(vx, y0 + 0.07, vz));
     const yAt = (rr) => { for (let i = 0; i + 1 < prof.length; i++) { const [ra, ya] = prof[i], [rb, yb] = prof[i + 1]; if (rr <= ra && rr >= rb) return ya + (yb - ya) * (ra - rr) / (ra - rb); } return rr > 0.15 ? -0.004 : 0.058; };
-    const coneY = (a, rr) => { const y = yAt(rr), n = fbm2(Math.cos(a) * 2.5 + 7, Math.sin(a) * 2.5 + y * 25, 3) - 0.5, f = 1 + n * 0.2 * smooth(0, 0.03, y); return yAt(rr / f) * (1 + n * 0.25); };
+    const coneY = (a, rr) => { const y = yAt(rr), n = (fbm2(Math.cos(a) * 2.5 + 7, Math.sin(a) * 2.5 + y * 25, 3) - 0.5) * lip(y), f = 1 + n * 0.2 * smooth(0, 0.03, y); return yAt(rr / f) * (1 + n * 0.25); };
     for (const [tx, tz] of [F.paths[0][6], F.paths[1][6]]) {                 // tongues down the flank, toward the two main channels
       const a = Math.atan2(tz - vz, tx - vx), ca = Math.cos(a), sa = Math.sin(a), pos = [], idx = [], n = 12;
       for (let i = 0; i <= n; i++) {
@@ -164,22 +174,36 @@ export class LavaArt {
     return this.tex.lavaNoise = t;
   }
   // the lava ground (and the crater lake, the tongues): uv = the board position; aLvC = the stage's cooling.
-  // Emission through the material's emissive (white x intensity: tick's slow throb, lavaJob's flood)
+  // Emission through the material's emissive (white x intensity: tick's slow throb, lavaJob's flood).
+  // The channel: an open, streaming core -- yellow-white mid-stream, orange, deep red toward the banks --
+  // carrying dark crust plates with incandescent rims and hairline glowing cracks; the margins crust over
+  // (stuck to the levees, a few bright seams). Hot surges pulse down each channel. The basalt beside the
+  // channels takes their red glow, and glassy fresh flows catch it. Low: no flow streaks, no hairline cracks.
+  // (k, reduced motion and Low's simpler surface are uniforms, not constants in the GLSL: the source is the same on
+  // every map, page load and graphics level -- one program (uber.js), and the browser's shader cache finds it again)
   lavaMat(k) {
-    if (this.mats.lavaG) return this.mats.lavaG;
-    const R0 = this.HEX_R * 0.95, F = this.lavaField(), NT = this.lavaNoiseTex();
+    const have = this.mats.lavaG;
+    if (have) { if (k != null && !have.userData.kSet) { have.userData.kSet = true; have.userData.lvK.value = k; } return have; }
+    const R0 = this.HEX_R * 0.95, F = this.lavaField(), NT = this.lavaNoiseTex(), [vx, vz] = F.vent;
+    let calm = false;
+    try { calm = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { /* no DOM */ }
     const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.05, emissive: 0xffffff, emissiveIntensity: 1.6 });
+    const lvK = { value: k ?? 1 }, lvS = { value: calm ? 0.2 : 1.0 }, lvLo = { get value() { return gfx.low ? 1 : 0; } };
+    m.userData.lvK = lvK; m.userData.kSet = k != null;
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, { uTime: this.time, uLvF: { value: F.tex }, uLvN: { value: NT } });
+      Object.assign(s.uniforms, { uTime: this.time, uLvF: { value: F.tex }, uLvN: { value: NT }, uLvK: m.userData.lvK, uLvS: lvS, uLvLo: lvLo });
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLvC; varying vec2 vLv; varying float vLvC;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLv = uv; vLvC = aLvC;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
 uniform float uTime; uniform sampler2D uLvF, uLvN; varying vec2 vLv; varying float vLvC;
-const float uLvK = ${k.toFixed(4)};
+uniform float uLvK, uLvS, uLvLo;
+// temperature -> incandescence: black-red, cherry, orange, yellow, a white-hot core
 vec3 lvRamp(float T){
-  vec3 c = mix(vec3(0.22, 0.01, 0.0), vec3(0.95, 0.16, 0.01), smoothstep(0.05, 0.5, T));
-  c = mix(c, vec3(1.0, 0.5, 0.06), smoothstep(0.45, 0.8, T));
-  return mix(c, vec3(1.15, 0.9, 0.45), smoothstep(0.8, 1.1, T));
+  vec3 c = mix(vec3(0.05, 0.0, 0.0), vec3(0.55, 0.03, 0.0), smoothstep(0.0, 0.3, T));
+  c = mix(c, vec3(1.0, 0.2, 0.01), smoothstep(0.25, 0.55, T));
+  c = mix(c, vec3(1.1, 0.52, 0.05), smoothstep(0.5, 0.78, T));
+  c = mix(c, vec3(1.2, 0.86, 0.3), smoothstep(0.74, 0.95, T));
+  return mix(c, vec3(1.3, 1.15, 0.8), smoothstep(0.95, 1.15, T));
 }
 vec3 lvBump(vec3 pos, vec3 N, float H){
   vec3 dx = dFdx(pos), dy = dFdy(pos), r1 = cross(dy, N), r2 = cross(N, dx);
@@ -192,49 +216,106 @@ vec3 lvEm = vec3(0.0); float lvH = 0.0, lvR = 0.95;
 {
   vec2 p = vec2((vLv.x - 0.5) * ${(Math.sqrt(3) * R0).toFixed(5)}, (0.5 - vLv.y) * ${(2 * R0).toFixed(5)});
   vec4 F = texture2D(uLvF, vLv);
-  float dn = (1.0 - F.r) * 0.2, cool = vLvC, age = F.a, px = length(fwidth(p));
+  // aLvC: the stage's cooling (0..1); >= 2 marks a part that is rock only (the spatter cone), its fraction the oxidised red
+  float rk = step(1.5, vLvC), ox = clamp(vLvC - 2.0, 0.0, 1.0) * rk;
+  float dn = mix((1.0 - F.r) * 0.2, 0.2, rk), cool = mix(vLvC, 0.5, rk), age = F.a, px = length(fwidth(p)), tm = uTime * uLvS;
   vec2 dir = F.gb * 2.0 - 1.0; dir /= max(length(dir), 1e-3);
-  float hw = 0.034 * (1.0 - 0.22 * cool);
-  float core = 1.0 - smoothstep(hw * 0.72, hw * 1.02, dn), heat = 1.0 - smoothstep(0.0, hw * 1.05, dn);
-  float levee = smoothstep(hw * 1.05, hw * 1.5, dn) * (1.0 - smoothstep(hw * 1.9, hw * 3.2, dn));
+  float hw = 0.034 * (1.0 - 0.22 * cool), x = dn / hw;               // x: across the channel, 0 mid-stream, 1 at the bank
+  float core = 1.0 - smoothstep(0.74, 1.02, x), heat = 1.0 - smoothstep(0.0, 1.05, x);
+  float levee = smoothstep(1.05, 1.5, x) * (1.0 - smoothstep(1.9, 3.2, x));
   float skirt = (1.0 - smoothstep(0.06, 0.11, dn)) * (1.0 - levee) * (1.0 - core);
-  // the molten surface crawls down the channel: two phases of a flow map, cross-faded; faster mid-stream
-  float t0 = fract(uTime * 0.25), t1 = fract(uTime * 0.25 + 0.5), wB = abs(2.0 * t0 - 1.0), spd = 0.065 * (0.65 + 0.35 * heat);
-  vec2 q = p * 3.4, qc = p * 7.0, oA = dir * (t0 * spd), oB = dir * (t1 * spd);
-  vec4 A = texture2D(uLvN, q - oA * 3.4), B = texture2D(uLvN, q + vec2(0.37, 0.61) - oB * 3.4);
-  float n = mix(A.r, B.r, wB);
-  vec4 CA = texture2D(uLvN, qc - oA * 7.0), CB = texture2D(uLvN, qc + vec2(0.53, 0.29) - oB * 7.0);
-  // crust plates riding it (a Worley cell is crust when its id is under the share), their seams glowing
-  float share = clamp(mix(0.06, 0.24, cool) + age * 0.18 + (1.0 - heat) * 0.25, 0.0, 0.85);
-  float cA = smoothstep(share + 0.03, share - 0.03, CA.g), cB = smoothstep(share + 0.03, share - 0.03, CB.g);
-  float iA = smoothstep(0.1, 0.3, CA.b), iB = smoothstep(0.1, 0.3, CB.b);
-  float crust = mix(cA * iA, cB * iB, wB) * core, seam = mix(cA * (1.0 - iA), cB * (1.0 - iB), wB) * core;
-  float T = heat * (0.4 + 0.62 * n) * (1.0 - 0.08 * cool) + 0.2 * (1.0 - smoothstep(0.0, 0.3, age)) * heat;
-  lvEm = lvRamp(T) * core * (1.0 - crust * 0.96) + lvRamp(0.45 + 0.25 * n) * seam * 0.8;
+  // the molten surface crawls down the channel: two phases of a flow map, cross-faded; fastest mid-stream
+  float t0 = fract(tm * 0.16), t1 = fract(tm * 0.16 + 0.5), wB = abs(2.0 * t0 - 1.0), spd = 0.055 * (0.45 + 0.55 * heat);
+  vec2 oA = dir * (t0 * spd), oB = dir * (t1 * spd), q = p * 3.4, sd = dir * 0.022;
+  float n = mix(texture2D(uLvN, q - oA * 3.4).r, texture2D(uLvN, q + vec2(0.37, 0.61) - oB * 3.4).r, wB);
+  float st = n;
+  if (uLvLo < 0.5) {                                                   // (Low: no streaks)
+    // streaks drawn out along the flow (three taps down the stream)
+    vec2 qs = p * 6.0;
+    float sA = texture2D(uLvN, qs - oA * 6.0).r + texture2D(uLvN, qs - (oA + sd) * 6.0).r + texture2D(uLvN, qs - (oA - sd) * 6.0).r;
+    float sB = texture2D(uLvN, qs + vec2(0.21, 0.47) - oB * 6.0).r + texture2D(uLvN, qs + vec2(0.21, 0.47) - (oB + sd) * 6.0).r + texture2D(uLvN, qs + vec2(0.21, 0.47) - (oB - sd) * 6.0).r;
+    st = mix(sA, sB, wB) / 3.0;
+  }
+  // the crust plates ride the channel: along = the arc length from the vent (F.a), across = the channel's normal; they
+  // drift downstream at the melt's mid-stream pace, one continuous set (the texture tiles, so the offset wraps unseen)
+  vec2 qk = vec2(age * 1.1, dot(p, vec2(-dir.y, dir.x))) * 8.5 + vec2(0.53 - fract(tm * 0.075), 0.29);
+  vec4 C = texture2D(uLvN, qk);
+  // hot surges pulsing down each channel
+  float surge = 0.5 + 0.5 * sin(age * 38.0 - tm * 2.2 + n * 2.0);
+  // crust: a Worley cell is a plate when its id is under the share -- few mid-stream, the margins all crust
+  float marg = smoothstep(0.3, 0.92, x);
+  float share = clamp(mix(0.34, 0.55, cool) + age * 0.18 + marg * 0.7 - surge * 0.08, 0.0, 0.97);
+  float gap = mix(0.13, 0.05, marg) + 0.05 * (n - 0.5);   // (+ the plate's own melt-back below)                // the open seam round each plate: wide mid-stream, hairline at the banks
+  float cP = smoothstep(share + 0.025, share - 0.025, C.g);
+  // each plate forms and founders on its own slow cycle (its cell id): it grows out from its middle over ~5 s and
+  // melts back from its edges ~8 s later -- the seam widens, never a see-through plate
+  float lf = fract(fract(C.g * 13.7) + tm * 0.035), vP = smoothstep(0.0, 0.18, lf) * (1.0 - smoothstep(0.62, 0.9, lf));
+  gap += (1.0 - vP) * 0.75;
+  // (none in the crater lake at the vent: every channel starts there, so their along / across frames tangle; it stays molten)
+  float plate = cP * smoothstep(gap, gap + 0.05, C.b) * core * smoothstep(0.03, 0.09, age) * (1.0 - 0.55 * smoothstep(0.004, 0.013, px)),   // (thinned from afar: the channel reads as one bright ribbon)
+        pin = C.b;                         // pin: how far inside its plate
+  float rim = (1.0 - smoothstep(gap + 0.015, gap + 0.07, pin)) * plate;
+  // the melt: hottest mid-stream and near the vent, streaky, surging; darker where it skins over
+  float T = (0.9 - 0.75 * x * sqrt(x)) * (0.3 + 0.85 * mix(n, st, 0.7)) + 0.1 * surge * heat + 0.2 * (1.0 - smoothstep(0.0, 0.25, age)) - 0.12 * cool;
+  T = mix(T, T * 0.6, smoothstep(0.55, 1.0, x));
+  float hc = 0.0;
+  if (uLvLo < 0.5) {                                                   // (Low: no hairline cracks)
+    // hairline cracks across the plates (a finer cell net), glowing dull red, fading with distance
+    vec4 H = texture2D(uLvN, qk * 2.3 + vec2(0.17, 0.71));
+    hc = (1.0 - smoothstep(0.025, 0.075, H.b)) * clamp(1.0 - px * 90.0, 0.0, 1.0) * smoothstep(0.25, 0.6, n + 0.2 * (1.0 - marg));
+  }
+  vec3 melt = lvRamp(T);
+  vec3 crustEm = lvRamp(0.52 + 0.2 * n) * rim * 0.7 + lvRamp(0.42) * hc * 0.45 + vec3(0.12, 0.01, 0.0) * (1.0 - cool) * (1.0 - smoothstep(0.2, 0.6, pin));
+  lvEm = (melt * 0.9 * (1.0 - plate) + crustEm * plate) * core;
+  // the banks: the channel's own wall glows where the melt laps it
+  lvEm += lvRamp(0.5 + 0.15 * n) * (smoothstep(0.82, 1.0, x) * (1.0 - smoothstep(1.0, 1.18, x))) * 0.16 * (1.0 - 0.5 * cool);
   // the rock: basalt; ropy pahoehoe on the old flows (folds bowed downstream), clinker on the levees,
-  // a net of cooling cracks near the channels still glowing dull red
-  vec4 G = texture2D(uLvN, p * 1.3 + 0.21), S = texture2D(uLvN, p * 6.0 + 0.53);
-  float b = 0.016 + 0.022 * G.r;
-  vec3 rock = vec3(b, b * 0.88, b * 0.84);
-  float rf = clamp(1.0 - px * 170.0, 0.0, 1.0), gf = clamp(1.0 - px * 500.0, 0.0, 1.0);
+  // polygonal cooling joints, a net of cracks near the channels still glowing dull red
+  vec4 G = texture2D(uLvN, p * 1.3 + 0.21), S = texture2D(uLvN, p * 6.0 + 0.53), J = texture2D(uLvN, p * 2.6 + vec2(0.4, 0.1));
+  float b = 0.018 + 0.024 * G.r + 0.01 * (J.g - 0.5);
+  vec3 rock = vec3(b * 1.05, b * 0.9, b * 0.84);
+  float rf = clamp(1.0 - px * 170.0, 0.0, 1.0), gf = clamp(1.0 - px * 500.0, 0.0, 1.0), jf = clamp(1.0 - px * 70.0, 0.0, 1.0);
   float rope = sin((dot(p, dir) + 5.0 * dn * dn + (G.a - 0.5) * 0.035) * 290.0) * rf;
   float grain = fract(sin(dot(floor(p * 850.0), vec2(12.9898, 78.233))) * 43758.5453) * gf;
-  float crack = (1.0 - smoothstep(0.012, 0.05, S.b)) * smoothstep(0.45, 0.7, G.a) * smoothstep(0.3, 0.6, S.r) * clamp(1.0 - px * 60.0, 0.0, 1.0) * (1.0 - core) * (1.0 - smoothstep(0.05, 0.1, dn));
-  rock = mix(rock, rock * (1.2 + 0.25 * rope), skirt);
-  rock = mix(rock, rock * (0.7 + 0.55 * grain), levee);
-  rock *= 1.0 - 0.4 * crack;
-  lvEm += vec3(0.8, 0.08, 0.005) * crack * (1.0 - smoothstep(hw * 1.2, hw * 3.0, dn)) * (1.0 - 0.5 * cool);
+  float joint = (1.0 - smoothstep(0.03, 0.09, J.b)) * jf * (1.0 - core) * (1.0 - levee * 0.6) * (1.0 - rk);   // (flows only: no polygon joints on the cinder cone)
+  float crack = (1.0 - smoothstep(0.012, 0.05, S.b)) * smoothstep(0.42, 0.7, G.a) * smoothstep(0.3, 0.6, S.r) * clamp(1.0 - px * 60.0, 0.0, 1.0) * (1.0 - core) * (1.0 - smoothstep(0.05, 0.11, dn));
+  rock = mix(rock, rock * (1.25 + 0.3 * rope), skirt);
+  rock = mix(rock, rock * (0.7 + 0.6 * grain), levee);
+  rock *= (1.0 - 0.45 * crack) * (1.0 - 0.35 * joint);
+  // the cone: brown scoria (lighter than the flows' basalt, so its form reads) with its own surface -- a fine cinder
+  // grain and gullies running down from the crater (the ground's pattern, seen from above, left its flanks bare: owner)
+  vec2 cv = p - vec2(${vx.toFixed(4)}, ${vz.toFixed(4)});
+  float ca = atan(cv.y, cv.x), cr = length(cv);
+  // (the gullies: angle x radius around the vent, 6 texture tiles per turn so the wrap at +-pi lands on a tile seam; the
+  // gradients worked out from cv, not the coordinate, or the jump there would pick the blurriest mip -- a line down the cone)
+  vec2 cdx = dFdx(cv), cdy = dFdy(cv);
+  float cr2 = max(cr * cr, 1e-6), crr = max(cr, 1e-3);
+  vec2 cgx = vec2(0.954930 * (cv.x * cdx.y - cv.y * cdx.x) / cr2, 2.2 * dot(cv, cdx) / crr), cgy = vec2(0.954930 * (cv.x * cdy.y - cv.y * cdy.x) / cr2, 2.2 * dot(cv, cdy) / crr);
+  float sg = textureGrad(uLvN, vec2(ca * 0.954930, cr * 2.2), cgx, cgy).r, sc = texture2D(uLvN, p * 17.0 + 0.3).r, sf = texture2D(uLvN, p * 41.0 + 0.7).a;
+  float gully = smoothstep(0.38, 0.72, sg), cin = 0.55 * sc + 0.45 * sf;
+  float coneTex = clamp(1.0 - px * 120.0, 0.0, 1.0);                  // (the fine grain fades from afar, no shimmer)
+  rock = mix(rock, vec3(0.075, 0.05, 0.04) * (0.8 + 0.5 * G.r) * (0.65 + 0.6 * mix(0.5, cin, coneTex)) * (1.0 - 0.35 * gully), rk);
+  rock = mix(rock, vec3(0.2, 0.065, 0.035) * (0.7 + 0.6 * G.a), ox * 0.9);
+  lvEm += vec3(0.32, 0.05, 0.0) * ox * ox * ox * (0.7 + 0.3 * G.r);
+  rock = mix(rock, vec3(0.06, 0.02, 0.012), (1.0 - smoothstep(1.0, 1.6, x)) * (1.0 - core) * 0.6);   // the bank rock, reddened by the heat
+  lvEm += vec3(0.85, 0.09, 0.005) * crack * (1.0 - smoothstep(1.2, 3.0, x)) * (1.0 - 0.5 * cool);
+  // radiant glow off the channel onto the basalt round it (falls off over a few channel widths)
+  float halo = exp(-max(x - 1.0, 0.0) * 2.0) * (1.0 - core) * (0.75 + 0.5 * G.r);
+  lvEm += vec3(0.26, 0.04, 0.005) * halo * (1.0 - 0.45 * cool) * (0.85 + 0.15 * surge);
   vec3 col = mix(rock, vec3(0.2, 0.04, 0.008), core);
-  diffuseColor.rgb = mix(col, vec3(0.022, 0.017, 0.015) * (0.7 + 0.6 * n), crust);
-  lvR = mix(mix(0.97, 0.55, skirt), 1.0, levee);
-  lvR = mix(lvR, 0.4, core * (1.0 - crust));
-  lvH = (0.0007 * rope * skirt + 0.0016 * crust - 0.0012 * seam + 0.0006 * grain * levee - 0.0008 * crack) * uLvK;
+  vec3 crustCol = vec3(0.028, 0.023, 0.021) * (0.6 + 0.6 * n) * (0.75 + 0.5 * pin) * (0.7 + 0.6 * fract(C.g * 7.31));
+  diffuseColor.rgb = mix(col, crustCol, plate);
+  lvR = mix(mix(0.97, 0.5, skirt), 1.0, levee);
+  lvR = mix(lvR, 0.35, core * (1.0 - plate));
+  lvR = mix(lvR, 0.62, plate);
+  lvH = (rk * (0.0016 * (mix(0.5, cin, coneTex) - 0.5) - 0.0012 * gully) + 0.0007 * rope * skirt + 0.0018 * plate * smoothstep(0.0, 0.5, pin) - 0.0012 * (1.0 - plate) * core - 0.0005 * hc * plate + 0.0006 * grain * levee - 0.0008 * crack - 0.0004 * joint) * uLvK;
 }`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = lvR;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = lvBump(- vViewPosition, normal, lvH);')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance = lvEm * emissive * 0.625;');
     };
     m.customProgramCacheKey = () => 'lavaG';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     return this.mats.lavaG = this.own(m, 0.55);
   }
   // a lava rover at (x, z) on ground height y, facing ang (board), its sampling arm reaching `reach` ahead

@@ -4,6 +4,7 @@ import { gfx } from '../quality.js';
 import * as THREE from 'three';
 import { mergeGeometries } from '../../../vendor/BufferGeometryUtils.js';
 import { BALL, BOX, Kit, TAU, V3, _c, _c2, capsuleX, clamp01, fbm2, hash2, lathe, part, smooth, smoothGeo } from './kit.js';
+import { adoptUber } from './uber.js';
 
 export class CapitalArt {
   // Capital: a grand canal city. A white-and-gold capitol faces a round
@@ -358,6 +359,7 @@ float capN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
 }`);
     };
     m.customProgramCacheKey = () => 'capMarble';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 0.55);
     return this.mats.capMarble = m;
   }
@@ -418,6 +420,7 @@ vec3 capE = vec3(0.0);
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += capE;');
     };
     m.customProgramCacheKey = () => 'capGround';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 0.55);
     return this.mats.capGround = m;
   }
@@ -441,6 +444,7 @@ else {
 }`);
     };
     m.customProgramCacheKey = () => key;
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     if (glow) m.userData.shared = true; else this.own(m, 0.55);
     return this.mats[key] = m;
   }

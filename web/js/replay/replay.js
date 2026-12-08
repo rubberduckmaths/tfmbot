@@ -23,19 +23,26 @@
 // VIEWING. ?replay=<id> boots the app without a game worker: the replay's own
 // static data (cards + map) builds the board, and its views go through the
 // same present() live play uses, so tiles land, cards fly, counters tick and
-// the log fills. On top: a caption per move, the choices the human was offered
-// with the chosen ones lit, the hexes on offer before a placement, a banner for
-// milestones / awards, the victim of an attack marked, measured pacing, and a
-// transport bar (previous / play / next, a scrubber with generation ticks, a
-// speed control; keys: space, ←/→, shift+←/→). A seek renders the target view
-// directly, after finishing (without showing) any step in flight.
-import { REPLAY_FMT, REPLAY_VERSION, jdiff, jequal, redact, decodeViews, checkReplay, vhash, staticMatches, sanitizeReplay } from './replay_codec.js';
-import { cardEl } from '../cards/cards.js';
-import { t, tName, has as tHas } from '../i18n.js';
+// the log fills. On top: a caption per move, each decision the watched player
+// made in a dialog as a step of its own -- that dialog, what was offered, the
+// choice lit, TFMBot's pick on request (replay_dec.js) --, the hexes on offer
+// before a placement, a banner for milestones / awards, the victim of an attack
+// marked, measured pacing, and a transport bar (previous / play / next, a
+// scrubber with generation ticks, a speed control; keys: space, ←/→,
+// shift+←/→). The bar counts steps (this.P: a view, or a view's decision
+// dialog), not views. A seek renders the target step directly, after finishing
+// (without showing) any step in flight.
+import { ReplayAnnot } from './replay_annot.js';
+import { REPLAY_FMT, REPLAY_VERSION, jdiff, jequal, redact, decodeViews, checkReplay, vhash, staticMatches, sanitizeReplay, gameOf } from './replay_codec.js';
+import { ReplayDecisions } from './replay_dec.js';
+import { mixin } from '../mixin.js';
+import { t, tName, tj, has as tHas } from '../i18n.js';
 import { moonStateOf } from '../board/moons.js';
-import { WORKER_URL } from '../paths.js';
+import { WORKER_URL, apiUrl } from '../paths.js';
 import { $, h, esc } from '../dom.js';
 import { D } from '../protocol.js';
+import { viewKey } from './replay_rebuild.js';
+import { TUTORIAL } from '../app/shared.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 export const REPLAY_ID = /^\d{4}[0-9A-Za-z]{10}$/;
@@ -50,7 +57,7 @@ const store = {
     if (this.p) return this.p;
     this.p = new Promise((res) => {
       try {
-        const r = indexedDB.open('tfmweb-replay', 1);
+        const r = indexedDB.open(TUTORIAL ? 'tfmweb-replay-tut' : 'tfmweb-replay', 1);   // (the tutorial's game records apart: one recording per store)
         r.onupgradeneeded = () => { r.result.createObjectStore('steps'); r.result.createObjectStore('meta'); };
         r.onsuccess = () => res(r.result);
         r.onerror = r.onblocked = () => res(null);
@@ -103,7 +110,10 @@ export class Recorder {
   clear() {
     this.steps = []; this.views = []; this.seqs = [];
     this.partial = false; this.truncated = false; this.dead = false; this.bytes = 0;
-    this.pendingAns = null; this.checkRestore = false; this.upP = null; this.full = true;
+    this.pendingAns = null; this.checkRestore = false; this.upP = null; this.full = true; this.game = null;
+    // (and the previous game's replay id: kept, a reload during the NEXT game restored it as that game's, so it was
+    // never uploaded and its game-over / Recent games link opened the old replay -- a player)
+    this.uploaded = null;
     this.result = new Promise((res, rej) => { this._res = res; this._rej = rej; });
     this.result.catch(() => {});
   }
@@ -113,7 +123,7 @@ export class Recorder {
     if (!this.static || !m.view) return;
     let v;
     try { v = clone(m.view); } catch (e) { console.warn('replay: view not recorded', e); return; }
-    const rec = { v, gid: m.gid || 'legacy', seq: m.seq, who: m.step?.who, kind: m.step?.kind, dropFrom: m.dropFrom, over: !!m.over || v.pending?.kind === D.OVER, fresh: !!m.fresh };
+    const rec = { v, gid: m.gid || 'legacy', seq: m.seq, who: m.step?.who, kind: m.step?.kind, dropFrom: m.dropFrom, rematch: !!m.rematch, over: !!m.over || v.pending?.kind === D.OVER, fresh: !!m.fresh, game: m.game };
     this.chain = this.chain.then(() => this.handle(rec)).catch((e) => console.warn('replay recorder', e));
   }
   // the human's answer (what was chosen: setup picks, research buys...), for the next human step
@@ -124,17 +134,26 @@ export class Recorder {
   }
   async handle(rec) {
     if (rec.gid !== this.gid) await this.begin(rec);
+    // the deal (seed, seat order): the viewer rebuilds the game from it to ask TFMBot about a position (💡)
+    // (started: when the game began -- a rebuild picks its rules by it, replay_rebuild.js rebuildMode)
+    const g = gameOf({ seed: rec.game?.seed, first: rec.game?.first, started: rec.game?.started });
+    if (g && (!this.game || (!this.game.started && g.started))) { this.game = g; this.saveMeta(); }
     if (!this.full) rec.v = redact(this.app.mask(rec.v));   // (a recording begun redacted stays redacted)
     if (rec.dropFrom != null) {
       const i = this.seqs.findIndex((q) => q != null && q >= rec.dropFrom);
       if (i >= 0) this.truncate(i);
     }
     if (rec.who !== 'human') this.pendingAns = null;
+    // an undo back to a position from before a reload (the saved undo history): its mark is gone, so the position
+    // is looked up among the recorded views, like a reload's
+    if (rec.rematch) this.checkRestore = true;
     if (this.checkRestore) {
       // a reload: the restored position should be one we recorded (normally the last)
       this.checkRestore = false;
+      // (the same position, by its state: an update may add view fields -- 10-05, the discounts on offered cards cut
+      // every game reloaded in a draft, which then lost its 💡 and 🔎: a player)
       for (let k = this.views.length - 1; k >= Math.max(0, this.views.length - 80); k--) {
-        if (!jequal(this.views[k], rec.v)) continue;
+        if (!jequal(this.views[k], rec.v) && viewKey(this.views[k]) !== viewKey(rec.v)) continue;
         if (k + 1 < this.views.length) this.truncate(k + 1);
         this.seqs[k] = rec.seq;
         if (rec.over) this.finish();
@@ -158,15 +177,16 @@ export class Recorder {
       this.views = decodeViews(this.steps);
       this.seqs = [];
       this.partial = !!saved.meta.partial; this.truncated = !!saved.meta.truncated; this.full = !!saved.meta.full;
+      this.game = gameOf(saved.meta.game);
       this.bytes = this.steps.reduce((n, s) => n + JSON.stringify(s).length, 0);
       this.checkRestore = true;
-      if (saved.meta.uploaded) { this.upP = Promise.resolve(saved.meta.uploaded); this._res(saved.meta.uploaded); }
+      if (saved.meta.uploaded) { this.uploaded = saved.meta.uploaded; this.upP = Promise.resolve(saved.meta.uploaded); this._res(saved.meta.uploaded); }
       return;
     }
     this.partial = !isStart(rec.v);
     await store.reset(this.meta());
   }
-  meta() { return { gid: this.gid, hs: this.hs, partial: this.partial, truncated: this.truncated, dead: this.dead, full: this.full, uploaded: this.uploaded || null }; }
+  meta() { return { gid: this.gid, hs: this.hs, partial: this.partial, truncated: this.truncated, dead: this.dead, full: this.full, uploaded: this.uploaded || null, ...(this.game ? { game: this.game } : {}) }; }
   saveMeta() { store.meta(this.meta()); }
   truncate(n) {
     this.steps.length = Math.min(this.steps.length, n); this.views.length = this.steps.length; this.seqs.length = Math.min(this.seqs.length, n);
@@ -197,7 +217,7 @@ export class Recorder {
     const last = this.views[this.views.length - 1];
     return {
       fmt: REPLAY_FMT, v: REPLAY_VERSION, build: buildId(), created: new Date().toISOString(),
-      partial: this.partial, truncated: this.truncated, human: last.human, map: last.map, ...(this.full ? { full: 1 } : {}),
+      partial: this.partial, truncated: this.truncated, human: last.human, map: last.map, ...(this.full ? { full: 1 } : {}), ...(this.game ? { game: this.game } : {}),
       result: { winner: last.winner, tie: last.tie, gen: last.gen, vp: last.players.map((p) => p.vp.total) },
       static: this.static, steps: this.steps,
     };
@@ -222,6 +242,9 @@ export class Recorder {
 
 // ---------------------------------------------------------------- viewer
 const SPEEDS = [0.5, 1, 2, 4];
+// the decisions TFMBot gives a hint for (csrc/tw_api.c tw_hint): a tile's hex, a look-then-buy and the order of the
+// preludes have none
+const HINT_KINDS = [D.SETUP, D.DRAFT, D.RESEARCH, D.ACTION, D.FG, D.PRELUDE_PLAY, D.KEEP, D.TRIGGER, D.BONUS];
 
 // this build's cards + one map, from its own engine in a worker of its own (only the
 // 'static' request: no game, no bot, nothing saved) -> {data, map}
@@ -243,6 +266,7 @@ export class ReplayViewer {
     this.app = app; this.id = id; this.hooks = hooks;
     this.i = 0; this.target = 0; this.playing = false; this.epoch = 0;
     this.lock = Promise.resolve(); this.running = 0;
+    this.hints = new Map(); this.hintAt = null;          // (💡: the answers by position, the one being asked)
     let sp = 1; try { sp = +localStorage.getItem('replaySpeed') || 1; } catch {}
     this.speed = SPEEDS.includes(sp) ? sp : 1;
   }
@@ -272,11 +296,11 @@ export class ReplayViewer {
     if (!staticMatches(r.static, local.data)) return this.fail('rp.err.version');
     let rp;
     try { rp = sanitizeReplay(r, local.data, mapId); } catch (e) { console.info(e?.message || e); return this.fail(e?.key || 'rp.err.format'); }
-    this.r = { partial: rp.partial, full: rp.full }; this.steps = rp.steps; this.N = rp.views.length;
+    this.r = { partial: rp.partial, full: rp.full, game: rp.game, created: typeof r.created === 'string' ? r.created.slice(0, 32) : '' }; this.steps = rp.steps; this.NV = rp.views.length;
     // whose seat the replay is watched from: a whole recording (rp.full) can be watched from either
     // player's, each view redacted to what that player could see; an older one only from the human's
     this.raw = rp.views; this.human0 = rp.views[0].human;
-    const pov = +new URLSearchParams(location.search).get('pov');
+    const pv = new URLSearchParams(location.search).get('pov'), pov = pv ? +pv : NaN;   // (no ?pov: the player's own seat -- +null was seat 0)
     this.setSeat(rp.full && Number.isInteger(pov) && rp.views[0].players[pov] ? pov : this.human0);
     window.tfmReplay = this;                                  // (tests)
     A.onMsg({ t: 'static', data: local.data, map: mapId });
@@ -286,6 +310,7 @@ export class ReplayViewer {
     A.botReady = true;
     try {
       await A.present({ t: 'view', view: clone(this.views[0]) });   // the first view: the board, the boot screen's end
+      this.positions();
       this.precompute();
       this.buildBar();
       this.bindKeys();
@@ -294,7 +319,9 @@ export class ReplayViewer {
       A.layout();
     } catch (e) { console.info('replay: cannot show', e?.message || e); return this.fail('rp.err.format'); }
     this.ready = true;
-    if (!new URLSearchParams(location.search).has('paused')) setTimeout(() => { if (!this.touched) this.play(); }, 1600);
+    // (playing starts 1.6 s after the board is on screen: the loading screen can stay up a while for the shaders, app.js)
+    const go = () => { const b = document.getElementById('boot'); if (b && !b.classList.contains('gone')) return setTimeout(go, 250); setTimeout(() => { if (!this.touched) this.play(); }, 1600); };
+    if (!new URLSearchParams(location.search).has('paused')) go();
   }
 
   fail(key) {
@@ -309,20 +336,33 @@ export class ReplayViewer {
     window.tfmReplay = this;
   }
 
+  // The replay's steps (this.P, what the bar counts): every recorded view [i, 0], and after a view that asks the
+  // watched player a decision live play asks in a dialog, that dialog [i, 1] (replay_dec.js). this.at[i]: the step of
+  // view i. Rebuilt with the seat: the other player's decisions are secret
+  positions() {
+    const P = [], at = [];
+    for (let i = 0; i < this.NV; i++) { at[i] = P.length; P.push([i, 0]); if (this.decAt(i)) P.push([i, 1]); }
+    this.P = P; this.at = at; this.N = P.length;
+  }
+  // the step of view i (d: its decision's dialog, if it has one); the view on screen (tests); the view of the target
+  pos(i, d = 0) { const k = this.at[i]; return d && this.P[k + 1]?.[0] === i ? k + 1 : k; }
+  get vi() { return this.P?.[this.i]?.[0] ?? 0; }
+  tv() { return this.P[this.target][0]; }
+
   // One pass over the whole game with live play's own log code (no DOM): the
-  // feed after every step, and each step's caption
+  // feed after every view, and each view's caption (by view; the generation starts as steps)
   precompute() {
     const A = this.app, V = this.views, keep = A.view;
     A.rpCollect = true;
     A.feedItems = []; A.prevLogView = null; A.heldRevealLog = null;
     this.feedLen = [0]; this.held = [null]; this.heldRv = [[]]; this.caps = [this.startCaption()];
-    this.gens = [0];
+    const gens = [0];
     let heldRv = [];
     try {
-      for (let i = 1; i < this.N; i++) {
+      for (let i = 1; i < this.NV; i++) {
         const a = V[i - 1], b = V[i], st = this.steps[i], step = this.stepOf(i);
         A.view = b;
-        if (b.gen !== a.gen) this.gens.push(i);
+        if (b.gen !== a.gen) gens.push(i);
         if (!st.cut) {
           step.effects = A.effectsOf(a, b);
           const note = A.attackNote(a, b);
@@ -338,6 +378,7 @@ export class ReplayViewer {
       A.rpCollect = false;
       A.view = keep;
     }
+    this.gens = gens.map((i) => this.at[i]);
     this.items = A.feedItems;
     A.feedItems = [];
     A.prevLogView = V[0];
@@ -355,7 +396,8 @@ export class ReplayViewer {
     const A = this.app;
     this.views = this.raw.map((v) => redact(A.mask(clone({ ...v, human: seat }))));   // (always: a no-op on an older, already redacted recording)
   }
-  // watch from the other seat: the same step, redrawn (captions and log rebuilt for it)
+  // watch from the other seat: the same view, redrawn (captions, log and decision steps rebuilt for it; a decision
+  // dialog of the seat left becomes its view)
   switchSeat() {
     if (!this.ready || !this.r.full) return;
     const playing = this.playing;
@@ -364,8 +406,13 @@ export class ReplayViewer {
     return this.run(() => {
       this.pace.skip = false;
       this.cleanup();
+      const [vi, d] = this.P[this.target];
       this.setSeat(this.views[0].players.find((p) => p.id !== this.seat).id);
+      this.positions();
       this.precompute();
+      this.feed(0, true);              // (the log starts over for this seat: the render below appended onto the other seat's)
+      this.target = this.pos(vi, d);
+      this.barTicks();
       this.render(this.target);
       try { const u = new URL(location.href); u.searchParams.set('pov', this.seat); history.replaceState(null, '', u); } catch {}
     }).then(() => { if (playing) this.play(); });
@@ -379,7 +426,7 @@ export class ReplayViewer {
     const A = this.app;
     if (st.cut) return { html: esc(t('rp.cut')), sub: '', c: '#c9ced8' };
     const p = b.last?.player ?? -1, you = p === b.human, who = A.pname(p);
-    let main = A.describe(b) || '';
+    let main = A.describe(b, a) || '';
     // a tile decision: say which tile ("You placed a greenery at row 4, hex 3")
     if (a.pending.kind === D.TILE && b.last?.kind === D.TILE && ['city', 'greenery', 'ocean'][a.pending.tile] && b.last.space >= 0) {
       main = t('rp.placed', { who: `<b style="color:${A.pcolor(p)}">${esc(who)}</b>`, tile: esc(t('tilew.' + ['city', 'greenery', 'ocean'][a.pending.tile])), at: t('log.at', { space: esc(A.spaceWhere(b.last.space)) }) });
@@ -392,7 +439,12 @@ export class ReplayViewer {
   // what the human was offered at step i, and what they chose
   chosenOf(i) {
     const a = this.views[i - 1], b = this.views[i], me = a.human, pd = a.pending, ans = this.ansOf(i);
-    const hand = b.players[me].hand;
+    // setup and research are SIMULTANEOUS: every player's choice is applied together after the last one, so the hand
+    // at a player's own step can still lack what they bought. Read it where the phase resolves (a player: the replay
+    // said TFMBot bought 0 at a research where it bought 2) -- the replay stays in step with what really happened
+    let rv = b;
+    if (pd.kind === D.SETUP || pd.kind === D.RESEARCH) { let k = i; while (k < this.NV - 1 && this.views[k].pending.kind === pd.kind && this.views[k].gen === a.gen) k++; rv = this.views[k]; }
+    const hand = rv.players[me].hand;
     const inHand = (ids) => { const left = hand.slice(); return ids.filter((c) => { const j = left.indexOf(c); if (j < 0) return false; left.splice(j, 1); return true; }); };
     switch (pd.kind) {
       case D.DRAFT: return { offered: pd.cards || [], chosen: [ans.card ?? b.last.card].filter((c) => c != null && c >= 0) };
@@ -405,7 +457,7 @@ export class ReplayViewer {
         let pre = ans.pre;
         if (!pre) {                                          // (recorded without the answer): the preludes that turn up later
           const seen = new Set();
-          for (let k = i; k < Math.min(this.N, i + 60); k++) {
+          for (let k = i; k < Math.min(this.NV, i + 60); k++) {
             const v = this.views[k];
             v.players[me].preludes.forEach((c) => seen.add(c));
             if (v.pending.player === me && v.pending.kind === D.PLAY_PRELUDE) (v.pending.cards || []).forEach((c) => seen.add(c));
@@ -414,7 +466,7 @@ export class ReplayViewer {
           pre = (P.dpre || []).filter((c) => seen.has(c));
         }
         return { groups: [
-          { label: t('tab.corp'), offered: P.dcorps || [], chosen: [ans.corp ?? b.players[me].corp] },
+          { label: t('tab.corp'), offered: P.dcorps || [], chosen: [ans.corp ?? rv.players[me].corp] },
           { label: t('tab.preludes'), offered: P.dpre || [], chosen: pre },
           { label: t('rp.projects'), offered: P.dproj || [], chosen: ans.buys || inHand(P.dproj || []) },
         ], chosen: ans.buys || inHand(P.dproj || []) };
@@ -465,7 +517,10 @@ export class ReplayViewer {
   async play() {
     if (!this.ready || this.playing) return;
     this.touched = true;
-    if (this.target >= this.N - 1) await this.seek(0);
+    // (at the end it stays at the end -- the owner: replays never loop; "Watch again" on the end screen, Home or the
+    // scrubber go back to the start. Play at the last step used to start over: the scrubber let go at the end while
+    // playing, Space, a seat switch -- the replay looped)
+    if (this.target >= this.N - 1) { this.updateBar(); return; }
     this.playing = true;
     this.updateBar();
     while (this.playing && this.target < this.N - 1) {
@@ -483,31 +538,47 @@ export class ReplayViewer {
     this.updateBar();
   }
 
-  // one animated step into view `to` (from the view before it)
+  // one animated step `to` (from the step before it): a decision's dialog opening over its view, or the next view
   async stepTo(to) {
     this.pace.skip = false;
     const ep = this.epoch;
     if (this.i !== to - 1) { this.cleanup(); this.render(to - 1); }
-    const A = this.app, a = this.views[to - 1], b = this.views[to], st = this.steps[to];
+    const [vi, d] = this.P[to], fromDec = this.P[to - 1][1];
     const done = () => { if (ep === this.epoch) return false; this.pace.skip = false; this.cleanup(); this.render(to); return true; };
+    if (d) {
+      // (nothing else moves: the view is the one already drawn)
+      this.i = to;
+      this.caption(to, true);
+      await this.decision(vi, true);
+      if (done()) return;
+      await this.sleep(this.decMs(vi) * 0.6);
+      done();
+      return;
+    }
+    const A = this.app, a = this.views[vi - 1], b = this.views[vi], st = this.steps[vi];
     if (st.cut) { this.cleanup(); this.render(to); return; }
     this.i = to;
     this.caption(to, true);
-    await this.offer(to);
+    if (fromDec) this.decClose(); else await this.offer(vi);    // (the dialog answered: it closes as the answer plays)
     if (done()) return;
-    A.feedItems = this.items.slice(0, this.feedLen[to - 1]);
-    A.prevLogView = a; A.heldRevealLog = this.held[to - 1]; A.heldReveals = this.heldRv[to - 1].slice();
+    A.feedItems = this.items.slice(0, this.feedLen[vi - 1]);
+    A.prevLogView = a; A.heldRevealLog = this.held[vi - 1]; A.heldReveals = this.heldRv[vi - 1].slice();
     const last = to === this.N - 1;
-    await A.present({ t: 'view', view: clone(b), step: this.stepOf(to), over: last && b.pending.kind === D.OVER, rpAnimated: true });
+    await A.present({ t: 'view', view: clone(b), step: this.stepOf(vi), over: last && b.pending.kind === D.OVER, rpAnimated: true });
     if (done()) return;
-    this.syncFeed(to);
+    // (the live log writes the step's line when its animation starts -- app.js logChain, after present returns): wait
+    // for it, or the sync below rebuilt the log with that line and the late write added it a second time
+    await (A.logChain || Promise.resolve());
+    if (done()) return;
+    this.syncFeed(vi);
     this.highlight(a, b);
     await this.dwell(a, b, to);
     done();
   }
 
-  // the view at step i, drawn directly: no animation, nothing left over from before
-  render(i) {
+  // step k, drawn directly: no animation, nothing left over from before (a decision step: its view, and its dialog)
+  render(k) {
+    const [i, d] = this.P[k];
     const A = this.app, V = this.views, v = clone(V[i]);
     A.uiFx.quiet = true;
     A.tileSrc = {}; A.preludeSrc = null; A.savedLog = null;
@@ -532,8 +603,9 @@ export class ReplayViewer {
     this.settleBoard();
     this.feed(i);
     A.prevLogView = V[i]; A.heldRevealLog = this.held[i]; A.heldReveals = this.heldRv[i].slice();
-    this.i = i;
-    this.caption(i, false);
+    this.i = k;
+    this.caption(k, false);
+    if (d) this.decision(i, false);
     this.updateBar();
   }
   // the globe settles into the drawn view at once: the night-side city lights (a slow fade in
@@ -577,7 +649,7 @@ export class ReplayViewer {
     $('#flyer')?.replaceChildren();
     A.stickyTray = null;
     $('#toast')?.classList.remove('show');
-    A.closeModal(); A.closeZoom?.();
+    this.decClose(); A.closeZoom?.();                 // (any dialog: a decision's, the score screen)
     A.board.clearHighlight(); A.board.clearPicked?.();
     $('#prompt')?.classList.add('hidden');
     $('#hintbox')?.remove();
@@ -589,70 +661,14 @@ export class ReplayViewer {
   }
 
   // ------------------------------------------------------------ highlights
-  // before the step: what the human was offered, the chosen cards lit (draft,
-  // research, look-and-keep, setup, preludes, a card to buy); the hexes on offer
-  // before a placement
+  // before the step: the hexes on offer before the watched player's placement (what they were offered in a dialog --
+  // the setup, a draft, a research... -- is a step of its own before this one: replay_dec.js)
   async offer(i) {
     const A = this.app, a = this.views[i - 1], pd = a.pending;
-    if (pd.player !== a.human) return;
-    if (pd.kind === D.TILE && (pd.spaces || []).length) {
-      A.board.highlight(pd.spaces, () => {}, ['city', 'greenery', 'ocean'][pd.tile] || 'special');
-      await this.sleep(1100);
-      A.board.clearHighlight();
-      return;
-    }
-    if (![D.SETUP, D.DRAFT, D.RESEARCH, D.KEEP, D.PLAY_PRELUDE, D.BONUS, D.BUY].includes(pd.kind)) return;
-    const c = this.chosenOf(i), db = A.db;
-    const groups = c.groups || [{ offered: c.offered, chosen: c.chosen }];
-    const total = groups.reduce((n, g) => n + g.offered.length, 0);
-    if (!total) return;
-    const nm = (id) => esc(db.lname(id));
-    const one = c.chosen?.[0];
-    const title = pd.kind === D.SETUP ? t('rp.offer.setup')
-      : pd.kind === D.DRAFT ? t('rp.offer.draft', { card: one != null ? nm(one) : '?' })
-      : pd.kind === D.RESEARCH ? t('rp.offer.research', { n: c.chosen.length, m: c.offered.length })
-      : pd.kind === D.KEEP ? t('rp.offer.keep', { n: c.chosen.length, m: c.offered.length })
-      : pd.kind === D.BUY ? t(c.chosen.length ? 'rp.offer.buy' : 'rp.offer.noBuy', { card: nm(c.offered[0]) })
-      : pd.kind === D.BONUS ? t('rp.offer.bonus', { card: one != null ? nm(one) : '?' })
-      : t('rp.offer.prelude', { card: one != null ? nm(one) : '?' });
-    const tray = h('div', 'rvtray rp-offer');
-    // card size: as large as a hovered hand card, down to what fits the screen (rows of at most 5)
-    const hs = parseFloat(getComputedStyle($('#hand')).getPropertyValue('--hs')) || 1;
-    const shown = groups.filter((g) => g.offered.length), widest = Math.max(...shown.map((g) => g.offered.length));
-    const perRow = Math.min(widest, 5), rows = shown.reduce((n, g) => n + Math.ceil(g.offered.length / perRow), 0);
-    const fitW = (innerWidth * 0.92 - 36) / perRow / 124, fitH = (innerHeight * 0.86 - 60 - shown.length * 22) / rows / 184;
-    const rz = Math.max(0.42, Math.min(Math.max(0.62, hs * 1.2) * (total > 12 ? 0.7 : 1), fitW, fitH));
-    tray.style.setProperty('--rz', rz.toFixed(3));
-    tray.style.setProperty('--rpw', `${Math.ceil(perRow * (118 * rz + 6) + 40)}px`);
-    tray.innerHTML = `<div class="rvt">${title}</div>`;
-    const slots = [];
-    for (const g of groups) {
-      if (!g.offered.length) continue;
-      if (g.label) tray.appendChild(h('div', 'rp-sect', esc(g.label)));
-      const grid = h('div', 'rvg'), left = g.chosen.slice();
-      for (const id of g.offered) {
-        const card = db.get(id);
-        if (!card) continue;
-        const slot = h('div', 'rvs'), el = cardEl(card);
-        el.classList.add('rvc');
-        slot.appendChild(el);
-        const j = left.indexOf(id), on = j >= 0;
-        if (on) { left.splice(j, 1); slot.appendChild(h('div', 'rvtag kept', esc(t('rp.chosen')))); }
-        grid.appendChild(slot);
-        slots.push([slot, on]);
-      }
-      tray.appendChild(grid);
-    }
-    $('#flyer').appendChild(tray);
-    this.app.audio.deal?.(Math.min(5, total));
-    await this.sleep(30);
-    tray.classList.add('in');
-    await this.sleep(700);
-    for (const [slot, on] of slots) slot.classList.add(on ? 'is-kept' : 'is-disc', ...(on ? ['rp-pick'] : []));
-    await this.sleep(pd.kind === D.SETUP ? 2600 : 2000);
-    tray.classList.remove('in'); tray.classList.add('rp-out');
-    await this.sleep(380);
-    tray.remove();
+    if (pd.player !== a.human || pd.kind !== D.TILE || !(pd.spaces || []).length) return;
+    A.board.highlight(pd.spaces, () => {}, ['city', 'greenery', 'ocean'][pd.tile] || 'special');
+    await this.sleep(1100);
+    A.board.clearHighlight();
   }
   // after the step: milestones / awards, the victim of an attack, the placed tiles once more
   highlight(a, b) {
@@ -688,8 +704,8 @@ export class ReplayViewer {
       setTimeout(() => { if (ep === this.epoch) placed.forEach((s) => A.board.flashSpace(s, col)); }, 900 * this.pace.scale);
     }
   }
-  // how long a step stays before the next one (1× speed; the speed control scales it)
-  async dwell(a, b, i) {
+  // how long step `at` (from view a to b) stays before the next one (1× speed; the speed control scales it)
+  async dwell(a, b, at) {
     const k = a.pending.kind, human = a.pending.player === a.human;
     let ms = { [D.ACTION]: 1300, [D.FG]: 1300, [D.PRELUDE_PLAY]: 1300, [D.TILE]: 1000, [D.SETUP]: 1400, [D.DRAFT]: human ? 600 : 450, [D.RESEARCH]: 900 }[k] ?? 900;
     if (b.reveal && b.moves !== a.moves) ms += 1100;                    // cards drawn / revealed: time to read them
@@ -701,13 +717,163 @@ export class ReplayViewer {
     }
     await this.sleep(ms);
     for (const s of document.querySelectorAll('#flyer .rvtray.sticky')) s.remove();   // (a fizzled prelude's note)
-    if (i === this.N - 1) this.pause();
+    if (at === this.N - 1) this.pause();
+  }
+
+  // ------------------------------------------------------------ "What would TFMBot pick?" (💡)
+  // At a decision of the player who played TFMBot, watched from their seat (TFMBot's own moves are what it picked; from
+  // its seat the player's cards are hidden): the game is rebuilt up to that position in this build's engine -- a
+  // worker of its own (replay_rebuild.js), on the first press, with its progress; after that any position is a
+  // snapshot and a few answers away -- and the bot server is asked for its hint there, as the live 💡 asks (server.mjs
+  // op=rphint). Its top picks show with their shares as in a game (moves that read the same merged; no ▶ Play), with
+  // what was played there under them, the matching pick marked. A replay this engine cannot rebuild (recorded before
+  // replays carried their deal and not matched with its game log; made by an engine that played differently; cut by a
+  // reload) says so. Nothing moves the camera. At a decision's own step (its dialog: replay_dec.js) the answer is
+  // marked in the dialog -- its "✨ TFMBot's pick" button asks the same -- instead of in the hint box.
+  // Hints are by view (i); hintable(k) is by step
+  hintableV(i) {
+    const v = this.views?.[i];
+    return !!v && this.r.full && this.seat === this.human0 && i < this.NV - 1 && v.pending.player === v.human && HINT_KINDS.includes(v.pending.kind);
+  }
+  hintable(k) { return !!this.P?.[k] && this.hintableV(this.P[k][0]); }
+  async hint() {
+    if (!this.ready || !this.hintable(this.target) || this.hintAt != null) return;
+    const i = this.tv();
+    this.touched = true;
+    this.pause();
+    const known = this.hints.get(i);
+    if (known) return this.showRpHint(i, known);
+    this.hintAt = i;
+    this.updateBar();
+    const note = (txt) => { if (this.tv() !== i) return; if (this.decI === i) this.decNote(txt); else this.hintBox(`💡 ${esc(txt)}`, [], ''); };
+    try {
+      note(t('rec.thinking'));
+      const rb = await this.rebuild((f) => note(`${t('rec.thinking')} ${Math.round(f * 100)}%`));
+      const m = i <= rb.ok ? await this.rpAsk(i) : { i, err: 'na', why: rb.why };
+      if (!m.err || m.err === 'na') this.hints.set(i, m);
+      if (this.tv() === i) this.showRpHint(i, m);
+    } finally {
+      this.hintAt = null;
+      this.updateBar();
+    }
+  }
+  // the replay's game rebuilt in the hint worker (once) -> { ok: the last position rebuilt, why }
+  rebuild(onProgress) {
+    this.rbProgress = onProgress;
+    if (this.rbP) return this.rbP;
+    this.rbP = (async () => {
+      const r = this.r;
+      if (!r.full) return { ok: -1, why: 'not a whole recording' };
+      let g = r.game;
+      if (!g) {
+        // (recorded before replays carried their deal: the server may know it from the game's log)
+        let res = null;
+        try { res = await fetch(new URL(`api/replay/${encodeURIComponent(this.id)}/game`, location.href)); } catch {}
+        if (!res) { this.rbP = null; return { ok: -1, why: 'offline' }; }
+        g = res.ok ? gameOf(await res.json().catch(() => null)) : null;
+      }
+      if (!g) return { ok: -1, why: 'no seed' };
+      return this.rpPost({ t: 'rpInit', apiBase: apiUrl('bot'), rp: { views: this.raw, steps: this.steps, seed: g.seed, first: g.first, started: g.started, partial: r.partial, full: r.full, created: r.created } }, 'rpReady', null, { ok: -1, why: 'engine' });
+    })();
+    return this.rbP;
+  }
+  rpAsk(i) { return this.rpPost({ t: 'rpHint', i }, 'rpHint', i, { i, err: 'net' }); }
+  // a message to the hint worker and its answer (fail: the answer if the worker breaks)
+  rpPost(msg, kind, i, fail) {
+    if (!this.rw) {
+      let w;
+      try { w = new Worker(WORKER_URL, { type: 'module' }); } catch (e) { return Promise.resolve(fail); }
+      const rw = this.rw = { w, wait: [] };
+      const failAll = () => { for (const x of rw.wait.splice(0)) x.res(x.fail); };
+      w.onmessage = (e) => {
+        const m = e.data;
+        if (m?.t === 'rpProgress') return this.rbProgress?.(m.frac);
+        if (m?.t === 'error') { console.info('replay hints:', m.msg); return failAll(); }
+        const k = rw.wait.findIndex((x) => x.kind === m?.t && (m.t !== 'rpHint' || x.i === m.i));
+        if (k >= 0) rw.wait.splice(k, 1)[0].res(m);
+      };
+      w.onerror = (e) => { console.info('replay hints: engine', e.message || e); failAll(); };
+    }
+    return new Promise((res) => { this.rw.wait.push({ kind, i, res, fail }); this.rw.w.postMessage(msg); });
+  }
+  // why a position has no advice, in words, from where the rebuild stopped: a reload's gap, a recording begun mid-game
+  // (its first view isn't the deal), or a game this engine plays differently (an older version)
+  naText(why) {
+    const w = String(why || '');
+    return t(/cut here/.test(w) ? 'rp.hintCut' : /^deal/.test(w) ? 'rp.hintPartial' : 'rp.hintNA');
+  }
+  // the hint box (live play's #hintbox): a title, rows, a footnote; it stays until the replay moves (cleanup) or a tap
+  hintBox(title, rows, foot) {
+    let hb = $('#hintbox');
+    if (!hb) { hb = h('div', 'panel hintbox'); hb.id = 'hintbox'; $('#ui').appendChild(hb); hb.onclick = () => hb.remove(); }
+    clearTimeout(this.app.hbT);
+    hb.classList.add('rp-hint');
+    hb.innerHTML = `<b>${title}</b>${rows.length ? `<div class="hb">${rows.join('')}</div>` : ''}${foot ? `<small>${foot}</small>` : ''}`;
+    this.app.hintCloseBtn?.(hb);
+    return hb;
+  }
+  showRpHint(i, m) {
+    if (this.decI === i) return this.decHint(i, m);
+    const A = this.app, db = A.db, v = this.views[i], nx = this.views[i + 1], k = v.pending.kind, th = m.think;
+    if (m.err || !(th?.setup || th?.pick || th?.top?.length || m.act)) {
+      const msg = m.err === 'version' ? t('toast.reloadManual') : m.err === 'busy' || m.err === 'net' ? t('rp.hintLater') : this.naText(m.why);
+      this.hintBox(`💡 ${esc(msg)}`, [], '');
+      return;
+    }
+    const row = (html, cls = '') => `<div class="hbrow ${cls}"><span>${html}</span></div>`;
+    // card names, the ones the player chose too underlined
+    const names = (ids, chosen = []) => (ids.length ? ids.map((c) => `<span${chosen.includes(c) ? ' class="rp-same"' : ''}>${esc(db.lname(c))}</span>`).join(esc(t('list.sep'))) : '—');
+    const played = this.chosenOf(i + 1);
+    let title, rows = [], foot = '';
+    if (th?.setup) {
+      const g = played.groups || [];
+      title = esc(t('rec.pick'));
+      rows = [[t('tab.corp'), [th.setup.corp], g[0]?.chosen], [t('tab.preludes'), th.setup.pre, g[1]?.chosen], [t('rp.projects'), th.setup.buys, g[2]?.chosen]]
+        .map(([label, ids, ch]) => row(`<i>${esc(label)}</i>${names(ids, ch)}`));
+    } else if (th?.pick && k !== D.PRELUDE_PLAY) {
+      title = esc(t('rec.pick'));
+      if (k === D.TRIGGER) {
+        const tg = v.pending.trig || {}, src = db.get(tg.src)?.name;
+        rows = [row(esc(src === 'Mars University' ? (th.opt === 1 && th.pick.length ? t('mu.info', { card: db.lname(th.pick[0]) }) : t('mu.keep'))
+          : src === 'Olympus Conference' ? t(th.opt === 1 ? 'oc.draw' : 'oc.add') : th.opt === 1 ? t('ve.plant') : t('ve.add', { card: db.lname(tg.card) })))];
+      } else rows = [row(names(th.pick, played.chosen))];
+    } else {
+      // a move: TFMBot's top picks by search share, those that read the same as one row (live play's showHint)
+      const top = th?.top || [], merged = [];
+      for (const x of top) {
+        const text = A.actText(x.act), r = merged.find((y) => y.text === text);
+        if (r) r.visits += x.visits; else merged.push({ text, visits: x.visits });
+      }
+      const you = nx?.last?.act && nx.last.player === v.human ? A.actText(nx.last.act) : null;
+      const best = m.act || top[0]?.act || (th?.pick ? { k: 0, card: th.pick[0] } : null);
+      title = esc(t('hint.would', { act: A.actText(best) }));
+      if (merged.length > 1) {
+        rows = merged.slice(0, 3).map(({ text, visits }) => row(`${esc(text)} · ${Math.round((100 * visits) / th.total)}%`, text === you ? 'rp-you' : ''));
+        foot = esc(t('hint.footer'));
+      }
+      // the hexes of its pick flash (actText says where); the view stays where the player put it
+      const fa = top[0]?.act || m.act;
+      if (fa) for (const s of [fa.space, ...(fa.xs || []), fa.bocean, fa.bocean2]) if (s != null && s >= 0) A.board.flashSpace?.(s, 0xfff27a);
+    }
+    // what was played here: the next step's caption (and the cards chosen)
+    const cap = this.steps[i + 1]?.cut ? null : this.caps[i + 1];
+    if (cap) {
+      const pre = k === D.SETUP ? played.groups?.[1]?.chosen || [] : [];
+      const extra = k === D.SETUP ? ` · ${names(pre)} · ${esc(t('rv.nCards', { n: (played.chosen || []).length }))}`
+        : (k === D.RESEARCH || k === D.KEEP) && played.chosen?.length ? `: ${names(played.chosen)}` : '';
+      rows.push(`<div class="hbrow rp-played" style="--pc:${cap.c}"><span>${A.uiFx.decorateLog(cap.html, db)}${extra}</span></div>`);
+    }
+    this.hintBox(title, rows, foot);
   }
 
   // ------------------------------------------------------------ chrome
-  caption(i, animate) {
+  // step k's caption: the move that led to its view (a decision's dialog says what it is itself: none)
+  caption(k, animate) {
     const el = this.capEl || (this.capEl = Object.assign(h('div', ''), { id: 'rp-cap' }));
     if (!el.isConnected) $('#ui').appendChild(el);
+    const [i, d] = this.P?.[k] || [0, 0];
+    el.style.display = d ? 'none' : '';
+    if (d) return;
     const c = this.caps[i] || this.startCaption(), fx = this.app.uiFx;
     el.style.setProperty('--pc', c.c);
     el.innerHTML = `<span class="rpc-dot"></span><div class="rpc-body"><div class="rpc-main">${fx.decorateLog(c.html, this.app.db)}</div>${c.sub ? `<div class="rpc-sub">${fx.decorateLog(c.sub, this.app.db)}</div>` : ''}</div>`;
@@ -724,27 +890,25 @@ export class ReplayViewer {
     this.bSeat = btn('seat', '', this.r.full ? t('rp.povTitle') : t('rp.povOld'));
     this.bSeat.classList.add('seat');
     this.bSeat.disabled = !this.r.full;
+    this.bHint = btn('hint', '💡', t(this.r.full ? 'rp.hintTitle' : 'rp.hintNA'));   // (one seat of a game: never rebuilt)
+    this.bHint.classList.add('hint');
+    this.annot = new ReplayAnnot(this);                 // (🔎 Annotate: replay_annot.js)
+    this.bAnnot = this.annot.button();
     this.bPlay.classList.add('play');
     const sc = h('div', 'rps');
     this.range = h('input', '');
     Object.assign(this.range, { type: 'range', min: 0, max: this.N - 1, step: 1, value: 0 });
     this.range.setAttribute('aria-label', t('rp.scrub'));
-    const ticks = h('div', 'rpticks');
-    const span = Math.max(1, this.N - 1);
-    this.gens.forEach((g) => {
-      if (!g) return;
-      const tk = h('span', 'rptick', `<i>${this.views[g].gen}</i>`);
-      tk.style.left = `${(g / span) * 100}%`;
-      ticks.appendChild(tk);
-    });
-    sc.append(ticks, this.range);
+    this.ticks = h('div', 'rpticks');
+    this.barTicks();
+    sc.append(this.ticks, this.range);
     this.read = h('span', 'rpread', '');
-    bar.append(this.bPrev, this.bPlay, this.bNext, sc, this.read, this.bSpeed, this.bSeat);
+    bar.append(this.bPrev, this.bPlay, this.bNext, sc, this.read, this.bHint, this.bAnnot, this.bSpeed, this.bSeat);
     bar.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-a]');
       if (!b) return;
       this.app.audio.tick?.();
-      ({ prev: () => this.prev(), play: () => this.toggle(), next: () => this.next(), speed: () => this.setSpeed(SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length]), seat: () => this.switchSeat() })[b.dataset.a]();
+      ({ prev: () => this.prev(), play: () => this.toggle(), next: () => this.next(), speed: () => this.setSpeed(SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length]), seat: () => this.switchSeat(), annot: () => this.annot.press(), hint: () => this.hint() })[b.dataset.a]();
       b.blur();
     });
     this.range.addEventListener('input', () => {
@@ -758,14 +922,29 @@ export class ReplayViewer {
     $('#ui').appendChild(bar);
     this.bar = bar;
   }
+  // the scrubber's length and generation ticks (by step: they move when a seat switch changes the decision steps)
+  barTicks() {
+    const span = Math.max(1, this.N - 1);
+    this.range.max = this.N - 1;
+    this.ticks.replaceChildren();
+    this.gens.forEach((g) => {
+      if (!g) return;
+      const tk = h('span', 'rptick', `<i>${this.views[this.P[g][0]].gen}</i>`);
+      tk.style.left = `${(g / span) * 100}%`;
+      this.ticks.appendChild(tk);
+    });
+    this.annot?.redraw();                               // (the 🔎 markers live in the same layer: replay_annot.js)
+  }
   updateBar(fromScrub) {
     if (!this.bar) return;
-    const i = this.target, v = this.views[i];
+    const i = this.target, v = this.views[this.P[i][0]];
     this.bPlay.textContent = this.playing ? '⏸' : '▶';
     this.bPlay.title = t(this.playing ? 'rp.pauseTitle' : 'rp.playTitle');
     this.bSpeed.textContent = `${this.speed}×`;
     this.bSeat.innerHTML = `👁 <span style="color:${this.app.pcolor(this.seat)}">${esc(this.app.pname(this.seat))}</span>`;
     this.bPrev.disabled = i <= 0; this.bNext.disabled = i >= this.N - 1;
+    this.bHint.disabled = !this.hintable(i);
+    this.bHint.classList.toggle('busy', this.hintAt != null && this.hintAt === this.P[i][0]);
     if (!fromScrub) this.range.value = String(i);
     this.range.style.setProperty('--pct', `${(i / Math.max(1, this.N - 1)) * 100}%`);
     this.read.textContent = t('rp.readout', { g: v.gen, i, n: this.N - 1 });
@@ -780,10 +959,12 @@ export class ReplayViewer {
       else if (e.key === 'Home') { e.preventDefault(); this.seek(0, false); }
       else if (e.key === 'End') { e.preventDefault(); this.seek(this.N - 1, false); }
     }, true);
+    addEventListener('resize', () => this.decPlace());
   }
   // the end of the game (from its score screen)
   restart() { this.app.closeModal(); this.seek(0).then(() => this.play()); }
 }
+mixin(ReplayViewer, ReplayDecisions);
 
 // board/board3d.js animates with its own tween list: run every one to its end (a seek shows the final state)
 function finishTweens(board) {

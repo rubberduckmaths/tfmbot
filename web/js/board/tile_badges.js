@@ -19,6 +19,7 @@
 //    a replay jump shows it at once.
 // Board3D drives it: sync() from syncTiles, clear() from clearBoard, tick() per frame.
 import * as THREE from 'three';
+import { asset } from '../assets.js';
 
 const HEX_R = 1 / Math.sqrt(3);          // (board3d.js) pointy-top hex circumradius, hex units
 const CW = 176, CH = 200;                 // atlas cell (a pointy-top hex fits with padding)
@@ -87,7 +88,7 @@ export class TileBadges {
     const tex = this.tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.NoColorSpace; tex.premultiplyAlpha = true; tex.anisotropy = 4;
     this.drawMask(c.getContext('2d'));
-    Promise.all(['assets/tiles/city.png', 'assets/tiles/greenery.png'].map((u) => b.img(u))).then(([city, green]) => {
+    Promise.all([asset('tiles/city.png'), asset('tiles/greenery.png')].map((u) => b.img(u))).then(([city, green]) => {
       const x = c.getContext('2d'), rw = Math.sqrt(3) * R_ICON, rh = 2 * R_ICON;
       // (greenery.png carries the oxygen bubble to its right: only its hex, the left 413 x 478)
       [[city, 0, city?.width], [green, 1, 413]].forEach(([im, i, sw]) => {

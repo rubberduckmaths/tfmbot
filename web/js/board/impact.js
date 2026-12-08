@@ -66,7 +66,7 @@ export function asteroidStrike(board, cell, { big = false, slow = 1, from: from0
     crater.position.copy(target.clone().addScaledVector(cell.up, 0.12));
     fx.add(crater);
     // the shock ring lies on the ground
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 64), new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 64), new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true }));
     ring.position.copy(target.clone().addScaledVector(cell.up, 0.03));
     ring.lookAt(target.clone().add(cell.up));
     fx.add(ring);
@@ -112,10 +112,13 @@ export function prewarmStrike(board) {
   const g = new THREE.Group();
   g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.1, 1), new THREE.MeshStandardMaterial({ color: 0x4a3b30, emissive: 0xff6a1a, emissiveIntensity: 1.6, roughness: 0.9, flatShading: true })));
   g.add(new THREE.Sprite(additive(0xffc080)));
-  g.add(new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 64), new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })));
+  g.add(new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 64), new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true })));
   g.position.set(0, 0, -1e4);                                  // far out of view
   board.scene.add(g);
+  const done = () => { board.scene.remove(g); g.traverse((m) => m.geometry?.dispose()); };   // (the materials are kept: disposing them would release the programs just compiled)
+  // (board3d.js: compiled and drawn once, behind the loading screen -- with everything else, by warmAll, if it is to come)
+  if (board.warmLater && board.booting && !board.warmed) { board.warmUp(g, null, { wait: false }); board.warmLater.push(done); return; }
+  if (board.warmUp) return board.warmUp(g, null, { draw: true }).catch(() => {}).finally(done);
   try { board.renderer.compile(board.scene, board.camera); } catch { /* best effort */ }
-  board.scene.remove(g);
-  g.traverse((m) => m.geometry?.dispose());      // (the materials are kept: disposing them would release the programs just compiled)
+  done();
 }

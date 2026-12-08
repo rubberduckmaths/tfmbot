@@ -8,8 +8,8 @@
 //      Callisto Penal Mines      -> a lit penal compound (domes, cell blocks,
 //                                   fenced perimeter with red blinkers)
 //      Io Mining Industries      -> glowing mining rigs + two ore haulers in orbit
-//      Water Import From Europa  -> ice-extraction plants + a faint convoy trail
-//                                   of water tankers heading for the inner system
+//      Water Import From Europa  -> ice-extraction plants + now and then a water
+//                                   tanker leaving for the inner system
 //  * Ganymede has four looks from two facts -- a city on the Ganymede Colony
 //    space (settlements: domes, built-up ground, lights, a few ships) and
 //    Terraforming Ganymede (seas, green land, cloud and a thin blue haze).
@@ -748,50 +748,33 @@ export class MoonFx {
     }
     const m = this.smallMoon('europa', pos, rad, europaFrag(this.H.noiseGLSL), [-0.15, 1.2, 0.08], parts, L, 0x9fd4ff, sites);
 
-    // the water run: a faint lane from Europa toward the inner system (down and
-    // right, passing under Jupiter toward Mars), with tankers riding it outward
+    // the water run: now and then one tanker leaves Europa for the inner system (down and right, passing under
+    // Jupiter toward Mars), along an unseen path -- the owner (10-10) found a constant stream of three tankers on a
+    // drawn, pulsing lane "a bit over the top"
     const d0 = LAYOUT.europa[3];
     const P0 = pos.clone().add(this.screenAt(1, 0.6, d0).sub(this.screenAt(0, 0, d0)).setLength(rad * 1.1));
     const P1 = this.screenAt(-1.05, -1.1, d0 - 4);
     const P2 = this.screenAt(-0.8, -0.98, d0 - 14);
     const P3 = this.screenAt(-0.55, -0.8, d0 - 26);
     const curve = new THREE.CubicBezierCurve3(P0, P1, P2, P3);
-    const NP = 64, pts = curve.getSpacedPoints(NP - 1);
-    const lg = new THREE.BufferGeometry().setFromPoints(pts);
-    lg.setAttribute('aT', new THREE.Float32BufferAttribute(pts.map((_, i) => i / (NP - 1)), 1));
-    const lmat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uFade: { value: 0 } },
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      vertexShader: 'attribute float aT; varying float vT; void main(){ vT=aT; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-      fragmentShader: `uniform float uTime; uniform float uFade; varying float vT;
-        void main(){
-          float a=smoothstep(0.0,0.06,vT)*pow(1.0-vT,1.6)*0.32;
-          a*=0.55+0.45*smoothstep(0.3,0.9,fract(vT*14.0-uTime*0.35));
-          gl_FragColor=vec4(vec3(0.55,0.8,1.0)*a*uFade,1.0);
-        }`,
-    });
-    const lane = new THREE.Line(lg, lmat);
-    lane.frustumCulled = false;
-    const NT = 3, tmat = this.H.navLightMaterial(1);
+    const NT = 1, tmat = this.H.navLightMaterial(1);
     tmat.uniforms.uFade.value = 0;
     const tankers = this.H.navPoints(tmat, Array.from({ length: NT }, () => ({ p: [0, 0, 0], c: 0xd8f0ff, s: 0.075 * rad })));
     tankers.geometry.attributes.position.setUsage(THREE.DynamicDrawUsage);
-    this.b.scene.add(lane, tankers);
-    m.extras.push(lane, tankers);
-    const T = 16, tmp = new THREE.Vector3(), off = P0.clone().sub(pos), lp = lg.attributes.position;
+    this.b.scene.add(tankers);
+    m.extras.push(tankers);
+    const T = 45, RUN = 16 / 45, tmp = new THREE.Vector3(), off = P0.clone().sub(pos);   // a 16 s trip every 45 s
     m.onTick = (t, H, pr) => {
-      // the lane starts at Europa wherever it is on its orbit
+      // the path starts at Europa wherever it is on its orbit
       curve.v0.copy(m.mesh.position).add(off); curve.needsUpdate = true;
-      for (let i = 0; i < NP; i++) { curve.getPoint(i / (NP - 1), tmp); lp.setXYZ(i, tmp.x, tmp.y, tmp.z); }
-      lp.needsUpdate = true;
-      lmat.uniforms.uTime.value = t; lmat.uniforms.uFade.value = m.k; tmat.uniforms.uFade.value = m.k; tmat.uniforms.uTime.value = t;
+      tmat.uniforms.uFade.value = m.k; tmat.uniforms.uTime.value = t;
       tmat.uniforms.uH.value = H; tmat.uniforms.uMin.value = 2.0 * pr;
       const tp = tankers.geometry.attributes.position, tc = tankers.geometry.attributes.aCol;
       for (let i = 0; i < NT; i++) {
-        const f = ((t / T) + i / NT) % 1, e = f * f * (3 - 2 * f) * 0.75;      // ease out from Europa, gone by 3/4 of the lane
+        const c = (t / T) % 1, f = Math.min(1, c / RUN), e = f * f * (3 - 2 * f) * 0.75;   // ease out from Europa, gone by 3/4 of the path; then nothing till the next
         curve.getPointAt(Math.min(0.999, e), tmp);
         tp.setXYZ(i, tmp.x, tmp.y, tmp.z);
-        const a = Math.max(0, Math.min(1, f / 0.08, (1 - f) / 0.4));
+        const a = c < RUN ? Math.max(0, Math.min(1, f / 0.08, (1 - f) / 0.4)) : 0;
         tc.setXYZ(i, 0.85 * a, 0.94 * a, a);
       }
       tp.needsUpdate = true; tc.needsUpdate = true;

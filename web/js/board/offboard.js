@@ -387,8 +387,10 @@ export class OffBoardArt {
     this.moonFx.placeJupiter(J);
     J.rotation.z = 0.05;
     this.jupiter = J;
+    const n0 = this.scene.children.length;
     this.scene.add(J);
     this.moonFx.attachJupiter(J, W, cell);           // Io, Europa, Callisto
+    this.jupiterParts = this.scene.children.slice(n0);   // (hidden at Low: Board3D ensureLevel)
   }
 
   // { ganymedeColony, ganymedeTerraformed, callisto, io, europa } -> the moons' looks (moons.js)

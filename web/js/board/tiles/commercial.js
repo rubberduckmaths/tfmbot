@@ -5,6 +5,7 @@
 import { gfx } from '../quality.js';
 import * as THREE from 'three';
 import { BALL, BOX, Kit, TAU, _c, hash2 } from './kit.js';
+import { adoptUber } from './uber.js';
 
 // the street grid (board units): avenues every P each way through the plaza (centre PCX, PCZ; radius PR), SW half a
 // street's width, KW a sidewalk's
@@ -313,6 +314,7 @@ float comH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); 
 }`);
     };
     m.customProgramCacheKey = () => 'comGlass2';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 1);
     return this.mats.comGlass = m;
   }

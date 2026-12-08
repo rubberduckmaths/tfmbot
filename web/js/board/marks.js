@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from '../../vendor/BufferGeometryUtils.js';
 import { HEX_R } from './layout.js';
+import { asset } from '../assets.js';
 
 export class BoardMarks {
   // Land Claim: a surveyor's claim on an empty hex -- stakes at the six
@@ -90,7 +91,7 @@ export class BoardMarks {
     g.add(flag);
     // faint outline on the ground, fading inward
     const ring = new THREE.Mesh(this.hexBand(cell, L0 + 0.003, [[0.95, 1], [0.91, 0.85], [0.84, 0.22], [0.7, 0]], pc, 12, 0.15),   // dashed: reserved, not yet owned
-      (this.claimRing ||= {})[pc] ||= new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 }));
+      (this.claimRing ||= {})[pc] ||= new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -3 }));   // (one pass: cells.js ownerRim)
     ring.position.sub(cell.center); ring.renderOrder = 3;
     g.add(ring);
     g.position.copy(cell.center);
@@ -111,7 +112,7 @@ export class BoardMarks {
     if (this.ghost) { this.board.remove(this.ghost); this.ghost = null; }
     if (space < 0 || !this.ghostKind || !this.highlighted.has(space)) return;
     const art = { city: 'city', greenery: 'greenery', ocean: 'ocean' }[this.ghostKind] || 'special';
-    const t = this.lazyTex('ghost:' + art, 256, 296, (g, w, h, [im]) => { if (im) g.drawImage(im, 0, 0, w, h); }, [`assets/tiles/${art}.png`]);
+    const t = this.lazyTex('ghost:' + art, 256, 296, (g, w, h, [im]) => { if (im) g.drawImage(im, 0, 0, w, h); }, [asset(`tiles/${art}.png`)]);
     const cell = this.cells[space];
     const W = cell.proj(0, HEX_R, 0).distanceTo(cell.proj(0, -HEX_R, 0)) / 2;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, opacity: 0.92, depthTest: false }));
@@ -139,13 +140,13 @@ export class BoardMarks {
     const cell = this.cells[space];
     if (!cell) return;
     const art = { city: 'city', greenery: 'greenery', ocean: 'ocean' }[kind] || 'special';
-    const t = this.lazyTex('ghost:' + art, 256, 296, (g, w, h, [im]) => { if (im) g.drawImage(im, 0, 0, w, h); }, [`assets/tiles/${art}.png`]);
+    const t = this.lazyTex('ghost:' + art, 256, 296, (g, w, h, [im]) => { if (im) g.drawImage(im, 0, 0, w, h); }, [asset(`tiles/${art}.png`)]);
     const W = cell.proj(0, HEX_R, 0).distanceTo(cell.proj(0, -HEX_R, 0)) / 2;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, opacity: 0.95, depthTest: false }));
     sp.scale.set(W * 1.2, W * 1.38, 1);
     sp.position.copy(cell.proj(0, 0, W * 0.55));
     sp.renderOrder = 10;
-    const ring = new THREE.Mesh(this.capGeo(cell, 0.12, 1.05, 2), new THREE.MeshBasicMaterial({ color: 0xfff27a, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(this.capGeo(cell, 0.12, 1.05, 2), new THREE.MeshBasicMaterial({ color: 0xfff27a, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));   // (one pass: a flat ring, the same picture -- no back-face program)
     ring.renderOrder = 5;
     this.picked ||= [];
     this.picked.push(sp, ring);

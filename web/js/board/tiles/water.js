@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { gfx } from '../quality.js';
 import { mergeGeometries } from '../../../vendor/BufferGeometryUtils.js';
 import { BALL, BOX, FLOE, Kit, TAU, V3, Y, _bM, _bP, _bS, _c, capsuleX, hash2, hexCorner, part } from './kit.js';
+import { twoSided } from '../matnorm.js';
 
 export class WaterArt {
   // Mangrove: a greenery on an ocean spot, as a tidal forest -- shallow
@@ -50,7 +51,7 @@ export class WaterArt {
   mistMat() {
     if (this.mats.mist) return this.mats.mist;
     const m = this.puffMat().clone();
-    m.uniforms = { ...this.puffMat().uniforms, uFade: this.mistFade ||= { value: 0.25 + 0.75 * this.life } };
+    m.uniforms = { ...this.puffMat().uniforms, uFade: this.mistFade ||= { value: this.mistLevel() } };
     m.userData.shared = true;
     return this.mats.mist = m;
   }
@@ -166,8 +167,9 @@ export class WaterArt {
   }
 
   birdMesh(n) {
-    const geo = this.birdGeo ||= mergeGeometries([part(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, -0.5, 0.35, 0.9, -0.2, 0, 0, 0, 0, 0, -0.2, 0, 0, -0.5, 0.35, -0.9], 3)), 0x2a2622)]);
+    const geo = this.birdGeo ||= twoSided(mergeGeometries([part(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, -0.5, 0.35, 0.9, -0.2, 0, 0, 0, 0, 0, -0.2, 0, 0, -0.5, 0.35, -0.9], 3)), 0x2a2622)]));
     geo.userData.shared = true;
-    return new THREE.InstancedMesh(geo, this.mats.bird ||= this.own(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 })), n);
+    // (both sides in the geometry, not a double-sided material: one program fewer, matnorm.js twoSided)
+    return new THREE.InstancedMesh(geo, this.mats.bird ||= this.own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 })), n);
   }
 }

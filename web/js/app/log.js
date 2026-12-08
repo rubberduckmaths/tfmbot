@@ -1,11 +1,11 @@
 // log.js -- App's game log: a sentence per move (what it did, what it cost, what it revealed), the feed
 // under the player boards and the full ☰ log, and the short texts that name a legal action.
 import { has as tHas, isEnglish, t, tj, tw } from '../i18n.js';
-import { cardOrTitles } from '../cards/cards.js';
+import { cardName, cardOrTitles } from '../cards/cards.js';
 import { $, h, esc } from '../dom.js';
 import { D, AK } from '../protocol.js';
-import { ATTACK_RE } from './content.js';
-import { PCOL, REPLAY, cresName, maName, report, resName, signed, spName, spaceName } from './shared.js';
+import { ATTACK_RE, SP } from './content.js';
+import { FEED_KEY, PCOL, REPLAY, cresName, maName, report, resName, signed, spName, spaceName } from './shared.js';
 
 export class AppLog {
   // ---------------------------------------------------------------- log
@@ -29,7 +29,8 @@ export class AppLog {
     return rc ? t('hex.rc', { r: rc[0], c: rc[1] }) : t('act.hex', { n: s });
   }
 
-  describe(v) {
+  // pv: the view before the move, when known (the turn's action count: an END after one action is a skipped second action)
+  describe(v, pv) {
     const L = v.last, p = L.player, a = L.act, db = this.db;
     const who = `<b style="color:${PCOL[p]}">${esc(this.pname(p))}</b>`;
     const card = (id) => `<b>${esc(db.lname(id))}</b>`;
@@ -50,6 +51,7 @@ export class AppLog {
         const src = this.db.name(L.card), alt = L.topt;
         const nm2 = esc(this.db.lname(L.card));
         if (src === 'Olympus Conference') return t(alt ? 'log.ocDraw' : 'log.ocAdd', { who, card: nm2 });
+        if (src === 'Mars University' && alt === 2) return t('log.muLater', { who, card: nm2 });
         if (src === 'Mars University') return alt ? t('log.muUsed', { who, card: nm2, what: L.tdisc >= 0 && L.player === this.view.human ? esc(this.db.lname(L.tdisc)) : esc(t('log.aCard')) }) : t('log.muKept', { who, card: nm2 });
         if (src === 'Viral Enhancers') return t(alt ? 'log.vePlant' : 'log.veAdd', { who, card: nm2 });
         return t('log.resolved', { who, card: nm2 });
@@ -66,7 +68,13 @@ export class AppLog {
             if (a.free) return t('log.bonusPrelude', { who, card: card(a.card) }) + (a.space != null ? sp(a.space) : '');
             // the card it targets: Robotic Workforce's copied building, where resources went...
             const tgt = a.rtc != null ? (/robotic workforce/i.test(db.name(a.card)) ? t('log.copying', { card: card(a.rtc) }) : ` → ${card(a.rtc)}`) : '';
-            return t('log.played', { who, card: card(a.card), extra: `${tgt}${a.space != null ? sp(a.space) : ''}${this.paidText(a)}` });
+            // a 0 °C bonus ocean is placed before the card's tile: say so, in that order (a player, Nuclear Zone); the Hellas pole
+            // hex's ocean comes after the tile: said after it (placeOrder: the engine's order; both bonus oceans of one move)
+            const bon = (s) => ` (${esc(t('what.bonusOcean'))}${sp(s)})`;
+            const where = this.placeOrder(a).filter((s) => s >= 0 && (s === a.space || s === a.bocean || s === a.bocean2)).map((s) => (s === a.space ? sp(s) : bon(s))).join('');
+            // [S234] the bot's Viral Enhancers choice rides on its play (yours is its own prompt)
+            const ve = a.vp ? ` · ${t('log.vePlant', { who, card: esc(cardName(db.byAnyName('Viral Enhancers'))) })}${a.vp > 1 ? ` ×${a.vp}` : ''}` : '';
+            return t('log.played', { who, card: card(a.card), extra: `${tgt}${where}${this.paidText(a)}` }) + ve;
           }
           // (a corporation's free first city -- Tharsis Republic -- comes as a free City project: say what it is)
           case AK.SP: if (a.free) return t('log.firstCity', { who, card: card(v.players[p].corp), extra: a.space != null ? sp(a.space) : '' });
@@ -81,7 +89,8 @@ export class AppLog {
           case AK.PLANTS: return t('log.planted', { who, at: sp(a.space) });
           case AK.HEAT: return t('log.heat', { who });
           case AK.PASS: return t('log.passed', { who });
-          case AK.END: return t('log.ended', { who });
+          // ending the turn after one action: "skipped their second action" -- it shows the stall (a player)
+          case AK.END: return t(pv?.an === 1 && pv.pending?.player === p ? 'log.skip2' : 'log.ended', { who });
         }
     }
     return '';
@@ -93,8 +102,18 @@ export class AppLog {
     if (!(act.k === AK.PLAY || act.k === AK.BLUE) || act.card == null) return '';
     const cd = this.db.get(act.card), text = act.k === AK.BLUE ? (cd.actions || [])[act.ai || 0] || '' : cd.description || '';
     if (!ATTACK_RE.test(text)) return '';
-    const victim = b.players.find((p) => p.id !== L.player), was = a.players[victim.id];
+    const victim = b.players.find((p) => p.id !== L.player), was = a.players[victim.id], nm0 = esc(this.pname(victim.id));
     const changed = victim.res.some((x, r) => x !== was.res[r]) || victim.prod.some((x, r) => x !== was.prod[r]) || JSON.stringify(victim.cres) !== JSON.stringify(was.cres);
+    // aimed at the mover itself (nobody else had that production; "decrease ANY" is mandatory): the card's −1 and its
+    // own +1 cancel in the production line, so without this the play looks like it did nothing (a player, Power
+    // Supply Consortium on the bot itself)
+    if (act.atp === L.player && act.atk) {
+      const r = act.atk[1], n = act.atk[2] || 1, own = (cd.ip || []).find((x) => x[0] === r), self = esc(this.pname(L.player));
+      const loss = t('atk.prodLoss', { n, res: resName(r) });
+      const gain = own ? ', ' + t('atk.prodLoss', { n: own[1], res: resName(r) }).replace('−' + own[1], '+' + own[1]) : '';
+      const none = was.prod[r] <= (r === 0 ? -5 : 0) ? tw('atk.nothing', { who: nm0 }, this.isYou(victim.id, b)) + ' · ' : '';
+      return `<span style="color:var(--faint)">${none}${self}: ${esc(loss)}${esc(gain)}</span>`;
+    }
     if (changed || act.atp === L.player) return '';
     const nm = esc(this.pname(victim.id)), note = (x) => `<span style="color:var(--faint)">${x}</span>`;
     const prot = this.db.byName.get('Protected Habitats')?.id;
@@ -114,10 +133,81 @@ export class AppLog {
     return note(t('atk.noEffect', { who: nm }));
   }
 
+  // The hexes a move placed, in the ENGINE'S order (the float-ups, the adjacent-ocean M€, the log line): a bonus ocean from
+  // the card's own temperature raise (Nuclear Zone, Lava Flows near 0 °C) goes down BEFORE the card's tile, so the tile
+  // collects its +2; the Hellas pole hex's ocean (bonus 11) right AFTER its tile, and so does the 0 °C ocean a greenery's
+  // oxygen step brings. Both granted oceans in one move (S170r: bocean, then bocean2): Nuclear Zone / Lava Flows on the
+  // pole hex at -4 / -2 °C place the 0 °C one first, then the tile, then the pole's; a greenery there its tile first
+  placeOrder(act) {
+    const pole = (this.map?.spaces?.[act.space]?.b || []).includes(11);
+    const cd = act.k === AK.PLAY && act.card != null ? this.db?.get(act.card) : null;
+    const green = act.k === AK.PLANTS || (act.k === AK.SP && act.sp === 4) || !!cd?.greenery;
+    const xs = act.xs || [];
+    const seq = act.bocean2 != null ? (pole && !green ? [act.bocean, act.space, ...xs, act.bocean2] : [act.space, ...xs, act.bocean, act.bocean2])
+      : pole || green ? [act.space, ...xs, act.bocean] : [act.bocean, act.space, ...xs];
+    return seq.filter((s) => s != null);
+  }
   // What a move changed, per player (resources, production, TR), with the
   // mover's own payment for the card left out: "TFMBot −3 M€ · You +3 M€".
+  // Rebates the move set off on players' cards ("+3 M€ (Media Group)"): the engine applies them silently, so they are
+  // worked out here from the card rules. pid -> [[key ('r'+res / 'p'+res), amount, card name]] (user request)
+  rebatesOf(a, b) {
+    const out = {}, add = (pid, key, n, src) => (out[pid] ||= []).push([key, n, src]);
+    const L = b.last || {}, act = L.act || {}, me = L.player, db = this.db;
+    const has = (pid, name) => { const p = b.players[pid], id = db.byName.get(name)?.id; return id != null && p && (p.corp === id || p.played.includes(id)); };
+    const cd = act.k === AK.PLAY && act.card != null ? db.get(act.card) : null;
+    const event = cd?.type === 3, tags = cd?.tags || [];
+    if (cd && L.kind !== D.SETUP && me >= 0) {
+      if (event && has(me, 'Media Group')) add(me, 'r0', 3, 'Media Group');
+      if (event && has(me, 'Interplanetary Cinematics')) add(me, 'r0', 2, 'Interplanetary Cinematics');
+      if (event && tags.includes(1) && has(me, 'Optimal Aerobraking')) { add(me, 'r0', 3, 'Optimal Aerobraking'); add(me, 'r5', 3, 'Optimal Aerobraking'); }
+      if ((cd.cost || 0) >= 20 && has(me, 'CrediCor')) add(me, 'r0', 4, 'CrediCor');
+      if (tags.includes(4)) for (const p of b.players) if (has(p.id, 'Saturn Systems')) add(p.id, 'p0', tags.filter((x) => x === 4).length, 'Saturn Systems');
+    }
+    if (act.k === AK.SP && act.sp !== 0 && me >= 0) {
+      if (has(me, 'Standard Technology')) add(me, 'r0', 3, 'Standard Technology');
+      if ((SP[act.sp]?.cost || 0) >= 20 && has(me, 'CrediCor')) add(me, 'r0', 4, 'CrediCor');
+    }
+    const fresh = b.tiles.filter(([s]) => !a.tiles.some(([s2]) => s2 === s));
+    // +2 M€ per ocean next to each new tile, in the engine's order (the bonus ocean first, then the move's hexes):
+    // the M€ change then reads "+6 M€ (3 adjacent oceans)" instead of an unexplained +6
+    if (me >= 0 && fresh.length && this.map) {
+      const oc = new Set(a.tiles.filter(([, ty]) => ty === 0).map(([s]) => s));
+      const order = this.placeOrder(act).filter((s) => fresh.some(([s2]) => s2 === s));   // (the engine's order: placeOrder)
+      let n = 0;
+      for (const s of [...order, ...fresh.map(([s2]) => s2).filter((s2) => !order.includes(s2))]) {
+        const S = this.map.spaces[s];
+        if (S && S.kind !== 2) n += (S.adj || []).filter((x) => oc.has(x)).length;
+        if (fresh.some(([s2, ty]) => s2 === s && ty === 0)) oc.add(s);
+      }
+      if (n) add(me, 'r0', 2 * n, { adj: n });
+    }
+    for (const [s, ty, owner] of fresh) {
+      const city = ty === 2 || ty === 3, onMars = this.map?.spaces?.[s]?.kind !== 2;
+      for (const p of b.players) {
+        if (city && has(p.id, 'Rover Construction')) add(p.id, 'r0', 2, 'Rover Construction');
+        if (city && has(p.id, 'Immigrant City')) add(p.id, 'p0', 1, 'Immigrant City');
+        if (city && onMars && has(p.id, 'Tharsis Republic')) { add(p.id, 'p0', 1, 'Tharsis Republic'); if (owner === p.id) add(p.id, 'r0', 3, 'Tharsis Republic'); }
+        if (ty === 0 && has(p.id, 'Arctic Algae')) add(p.id, 'r3', 2, 'Arctic Algae');
+      }
+    }
+    return out;
+  }
+  // "+5 M€" split into "+3 M€ (Media Group) + 2 M€" where a rebate explains part of the change
+  withRebates(reb, key, d, fmt) {
+    const mine = (reb || []).filter(([k]) => k === key);
+    if (!mine.length || d <= 0) return [fmt(d)];
+    const bits = []; let left = d;
+    for (const [, n, src] of mine) {
+      const k = Math.min(n, left); if (k <= 0) continue;
+      bits.push(`${fmt(k)} (${esc(src?.adj ? t('log.adjOceans', { n: src.adj }) : this.db.lname(this.db.byName.get(src)?.id ?? -1) || src)})`); left -= k;
+    }
+    if (left) bits.push(fmt(left));
+    return bits;
+  }
   effectsOf(a, b) {
     if (!a || !b || a.gen !== b.gen || b.last.player < 0 || a.phase !== b.phase) return '';
+    const reb = this.rebatesOf(a, b);
     const act = b.last.act || {}, pay = act.pay || {};
     const parts = [];
     for (const pb of b.players) {
@@ -126,9 +216,9 @@ export class AppLog {
       pb.res.forEach((x, r) => {
         let d = x - pa.res[r];
         if (pb.id === b.last.player) d += [pay.mc || 0, pay.steel || 0, pay.ti || 0, 0, 0, pay.heat || 0][r];
-        if (d) bits.push(t('fx.res', { d: signed(d), res: resName(r) }));
+        if (d) bits.push(...this.withRebates(reb[pb.id], 'r' + r, d, (n) => t('fx.res', { d: signed(n), res: resName(r) })));
       });
-      pb.prod.forEach((x, r) => { const d = x - pa.prod[r]; if (d) bits.push(t('fx.prod', { d: signed(d), res: resName(r) })); });
+      pb.prod.forEach((x, r) => { const d = x - pa.prod[r]; if (d) bits.push(...this.withRebates(reb[pb.id], 'p' + r, d, (n) => t('fx.prod', { d: signed(n), res: resName(r) }))); });
       if (pb.tr !== pa.tr) bits.push(t('fx.tr', { d: signed(pb.tr - pa.tr) }));
       // resources on cards: "+1 microbe on Decomposers (now 4)"
       const CR = { 6: 'animal', 8: 'microbe', 9: 'science', 10: 'floater', 7: 'fighter' };
@@ -157,13 +247,105 @@ export class AppLog {
     return parts.join(' · ');
   }
 
+  // [FXLOG1, owner 10-31] every step of the last move, in the engine's order, grouped by what caused it -- so effects that
+  // cancel out still show ("Viral Enhancers: +1 plant · Moss: +1 plant prod, −1 plant"). v.fx rows (tw_api, engine
+  // tfmc tools/fxlog1): [kind, src_kind, player, res, aux, delta, src_card, card]. The price is the line's own "paid".
+  fxText(v) {
+    const F = v.fx;
+    if (!Array.isArray(F) || !F.length) return null;
+    const STOCK = 0, PROD = 1, TR = 2, CRES = 3, DRAW = 4, DISC = 5, GLOB = 6;
+    const S_CARD = 0, S_TRIG = 1, S_TILE = 2, S_SP = 3, S_GB = 4, S_CONV = 5, S_PAY = 6, S_COL = 7;
+    const CR = { 6: 'animal', 7: 'fighter', 8: 'microbe', 9: 'science', 10: 'floater', 11: 'camp', 12: 'asteroid' };
+    const COL = ['Callisto', 'Ceres', 'Enceladus', 'Europa', 'Ganymede', 'Io', 'Luna', 'Miranda', 'Pluto', 'Titan', 'Triton'];
+    const actor = v.last?.player;
+    const who = (pl) => `<b style="color:${PCOL[pl]}">${esc(this.pname(pl))}</b>`;
+    const srcLabel = (sk, sc, aux) => {
+      if ((sk === S_CARD || sk === S_TRIG) && sc >= 0) return esc(this.db.lname(sc));
+      if (sk === S_SP) return esc(spName(aux));
+      if (sk === S_TILE) return esc(t('fxs.tile'));
+      if (sk === S_GB) return esc(t('fxs.track'));
+      if (sk === S_CONV) return esc(t('fxs.conv'));
+      if (sk === S_COL) return esc(COL[aux] || t('fxs.colony'));
+      return '';
+    };
+    const segs = [];
+    const drawnShown = !!(v.reveal && v.reveal.cards?.length);   // (the reveal line already names / counts the draws)
+    // the price is the line's own "paid ..." for a card play / project / milestone / award; a card action's spend (Electro
+    // Catapult's plant or steel) has no such text: it is listed, under the card, before what it gave
+    const payShown = [AK.PLAY, AK.SP, AK.MS, AK.AW].includes(v.last?.act?.k);
+    for (let [k, sk, pl, res, aux, d, sc, card] of F) {
+      if ((sk === S_PAY && (payShown || sc < 0)) || (k === DRAW && drawnShown)) continue;
+      if (sk === S_PAY) sk = S_CARD;
+      const key = `${sk}:${sc}:${sk === S_TILE || sk === S_SP || sk === S_COL ? aux : ''}`;
+      let seg = segs[segs.length - 1];
+      if (!seg || seg.key !== key) segs.push(seg = { key, label: srcLabel(sk, sc, aux), bits: [] });
+      const mine = pl === actor || pl < 0, pre = mine ? '' : `${who(pl)} `;
+      // the same step again in this group with the same sign: one sum ("temperature +4 °C, +2 TR"); a gain and a spend stay apart
+      const same = seg.bits.find((x) => x.k === 'n' && x.kind === k && x.res === res && x.pl === pl && x.card === card && Math.sign(x.d) === Math.sign(d));
+      if (same && k !== GLOB) { same.d += d; continue; }
+      if (same && k === GLOB && res !== 2) { same.d += d; continue; }
+      if (k === STOCK || k === PROD || k === TR || k === CRES || (k === GLOB && res !== 2)) {
+        seg.bits.push({ k: 'n', kind: k, res, pl, card, d, pre });
+        continue;
+      }
+      let txt = '';
+      if (k === STOCK) txt = t('fx.res', { d: signed(d), res: resName(res) });
+      else if (k === PROD) txt = t('fx.prod', { d: signed(d), res: resName(res) });
+      else if (k === TR) txt = t('fx.tr', { d: signed(d) });
+      else if (k === CRES) {
+        const r = CR[res >= 0 ? res : this.db.get(card)?.res] || 'resource';
+        txt = t('fx.cresOn', { d: signed(d), res: cresName(r, Math.abs(d)), card: esc(this.db.lname(card)) });
+      } else if (k === DRAW || k === DISC) {
+        const last = seg.bits[seg.bits.length - 1];          // one event per card: "drew 2 cards" / "drew Trees, Moss"
+        const kk = k === DRAW ? 'draw' : 'disc';
+        if (last && last.k === kk && last.pl === pl) { last.n += d; if (card >= 0) last.cards.push(card); continue; }
+        seg.bits.push({ k: kk, pl, pre, n: d, cards: card >= 0 ? [card] : [] });
+        continue;
+      } else if (k === GLOB) {
+        txt = res === 0 ? t('fx.gTemp', { d: signed(2 * d) }) : res === 1 ? t('fx.gOxy', { d: signed(d) }) : t('fx.gOcean');
+      }
+      if (txt) seg.bits.push({ k: 'txt', txt: pre + txt, pl });
+    }
+    const out = segs.map((g) => {
+      // a group that touches two players (Hackers: your +2 M€ prod, their −2 M€ prod, your −1 energy prod) names the
+      // player on every step, so no step reads as the other one's
+      const pls = new Set(g.bits.map((b) => b.pl).filter((x) => x != null && x >= 0));
+      if (pls.size > 1) for (const b of g.bits) if (b.pl != null && b.pl >= 0 && !b.pre) b.pre = `${who(b.pl)} `;
+      const bits = g.bits.map((b) => {
+        if (b.k === 'txt') return b.txt.startsWith('<b') || !b.pre ? b.txt : b.pre + b.txt;
+        if (b.k === 'n') {
+          const d = b.d;
+          if (b.kind === STOCK) return b.pre + t('fx.res', { d: signed(d), res: resName(b.res) });
+          if (b.kind === PROD) return b.pre + t('fx.prod', { d: signed(d), res: resName(b.res) });
+          if (b.kind === TR) return b.pre + t('fx.tr', { d: signed(d) });
+          if (b.kind === CRES) {
+            const r = CR[b.res >= 0 ? b.res : this.db.get(b.card)?.res] || 'resource';
+            return b.pre + t('fx.cresOn', { d: signed(d), res: cresName(r, Math.abs(d)), card: esc(this.db.lname(b.card)) });
+          }
+          return b.res === 0 ? t('fx.gTemp', { d: signed(2 * d) }) : t('fx.gOxy', { d: signed(d) });
+        }
+        const named = b.cards.length === b.n ? tj(b.cards.map((c) => esc(this.db.lname(c)))) : '';
+        return b.pre + (named ? t(b.k === 'draw' ? 'fx.drewCards' : 'fx.discCards', { cards: named })
+          : t(b.k === 'draw' ? 'fx.drewN' : 'fx.discN', { n: b.n }));
+      });
+      return bits.length ? (g.label ? `${g.label}: ${bits.join(', ')}` : bits.join(', ')) : '';
+    }).filter(Boolean);
+    return out.join(' · ');
+  }
+
   revealText(v) {
     if (!(v.reveal && v.reveal.cards?.length)) return '';
     if (this.lookBuy(v)) return '';                    // (the move's own line says it: "… and bought it")
     const R = v.reveal, vis = (d) => R.pub || d === v.human || R.player === v.human;
-    const kept = R.cards.filter(([, d]) => d >= 0), disc = R.cards.filter(([, d]) => d < 0);
+    // [owner 10-15] draws the engine's own trigger choices made (TFMBot's Olympus Conference / Mars University: v.eng): their
+    // own lines after this one (engLines); this line says the card's own draw only. A card the play drew and Mars University
+    // then discarded is the play's draw here and Mars University's discard there
+    const eng = R.player !== v.human && v.last?.player === R.player ? v.eng || [] : [];
+    const engN = eng.reduce((s, e) => s + e[1], 0), fresh = eng.reduce((s, e) => s + (e[3] || 0), 0);
+    let kept = R.cards.filter(([, d]) => d >= 0), disc = R.cards.filter(([, d]) => d < 0);
+    if (engN) { kept = R.cards.slice(0, Math.max(0, kept.length - engN + fresh)).map(([c]) => [c, R.player]); disc = disc.slice(fresh); }
     const names = (arr) => {
-      const seen = arr.filter(([, d]) => vis(d)).map(([c]) => `<b>${esc(this.db.lname(c))}</b>`), hid = arr.length - seen.length;
+      const seen = arr.filter(([c, d]) => c >= 0 && vis(d)).map(([c]) => `<b>${esc(this.db.lname(c))}</b>`), hid = arr.length - seen.length;   // (-1: a private draw inside a public reveal)
       return tj([...seen, ...(hid ? [esc(hid === 1 ? t('rv.aCard') : t('rv.nCards', { n: hid }))] : [])]);
     };
     const bits = [];
@@ -175,6 +357,23 @@ export class AppLog {
     else if (kept.length) bits.push(t(R.pub ? 'rv.kept' : 'rv.drew', { names: names(kept) }));
     if (disc.length) bits.push(t('rv.discarded', { names: names(disc) }));
     return bits.length ? `<span class="rvlog">${R.pub ? esc(t('rv.revealed')) : ''}${bits.join(' · ')}</span>` : '';
+  }
+  // [owner 10-15] TFMBot's play set off its own Olympus Conference / Mars University (the engine chose for it): a line each,
+  // in the order they resolve -- after the card's own draw, Olympus Conference's, then Mars University's -- as the
+  // player's own answers are logged
+  engLines(v) {
+    const p = v.last?.player;
+    if (!v.eng?.length || p == null || p === v.human) return [];
+    const who = `<b style="color:${PCOL[p]}">${esc(this.pname(p))}</b>`, you = this.isYou(p, v), out = [];
+    const rank = (c) => (this.db.name(c) === 'Mars University' ? 1 : 0);
+    for (const [c, used, fired] of [...v.eng].sort((a, b) => rank(a[0]) - rank(b[0]))) {
+      const card = esc(this.db.lname(c)), mu = this.db.name(c) === 'Mars University';
+      for (let k = 0; k < fired; k++) {
+        if (mu) out.push(k < used ? tw('log.muSwap', { who, card }, you) : tw('log.muKept', { who, card }, you));
+        else out.push(tw(k < used ? 'log.ocDraw' : 'log.ocAdd', { who, card }, you));
+      }
+    }
+    return out;
   }
   // the reveal is a look-then-buy card's one card (Business Network, Inventors' Guild: bought or discarded in the same move)
   lookBuy(v) {
@@ -216,12 +415,34 @@ export class AppLog {
       }
     }
     if (pv && pv.phase === 1 && v.phase !== 1 && v.bought) {
-      const t2 = t('log.researchAll', { list: v.bought.map((n, i) => tw('log.boughtN', { who: `<b style="color:${PCOL[i]}">${esc(this.pname(i))}</b>`, n }, this.isYou(i, v))).join(' · ') });
+      // [S174] Helion may pay research with heat: "bought 3 cards for 4 M€ + 5 heat" (its heat went down by the research alone)
+      const paid = (n, i) => { const hd = (pv.players[i]?.res[5] ?? 0) - (v.players[i]?.res[5] ?? 0); return hd > 0 && hd <= 3 * n ? this.paidText({ pay: { mc: 3 * n - hd, heat: hd } }) : ''; };
+      const t2 = t('log.researchAll', { list: v.bought.map((n, i) => tw('log.boughtN', { who: `<b style="color:${PCOL[i]}">${esc(this.pname(i))}</b>`, n }, this.isYou(i, v)) + paid(n, i)).join(' · ') });
       const it2 = { t: t2, alt: '', c: '#8aa', g: v.gen };
       (this.feedItems ||= []).push(it2); this.addFeedItem(it2, true);
     }
-    const t1 = this.describe(v);
+    const t1 = this.describe(v, pv);
     if (!t1) return;
+    // the draft (a player): your pick's line keeps the pack it came from, and once a pack you passed comes back, the card
+    // missing from it is TFMBot's pick. Only cards you have seen, said when you see that pack (the full log only)
+    let lo = '', took = '';
+    if (v.last.kind === D.DRAFT && v.last.player === v.human && pv?.pending?.kind === D.DRAFT && pv.pending.cards?.includes(v.last.card)) {
+      const pack = pv.pending.cards, nm = (id) => `<b>${esc(this.db.lname(id))}</b>`;
+      const passed = (this.draftPassed || []).filter((d) => d.g === v.gen);
+      if (pack.length > 1) lo = t('log.draftOffered', { list: pack.map(nm).join(', ') });
+      const took1 = passed.find((d) => d.cards.length === pack.length + 1 && pack.every((c) => d.cards.includes(c)))?.cards.find((c) => !pack.includes(c));
+      const bot = v.players.find((x) => x.id !== v.human);
+      if (took1 != null && bot) took = t('log.draftBotTook', { who: `<b style="color:${PCOL[bot.id]}">${esc(this.pname(bot.id))}</b>`, card: nm(took1) });
+      this.draftPassed = [...passed, { g: v.gen, cards: pack.filter((c) => c !== v.last.card) }];
+    }
+    // the last pick is dealt, not chosen: of the 2 cards you passed at your second pick, one comes back to you and the
+    // other was TFMBot's -- said once your research shows which one you got
+    if (v.pending?.kind === D.RESEARCH && v.pending.player === v.human && this.draftPassed?.length) {
+      const two = this.draftPassed.find((d) => d.g === v.gen && d.cards.length === 2 && d.cards.filter((c) => v.pending.cards?.includes(c)).length === 1);
+      const bot = v.players.find((x) => x.id !== v.human);
+      if (two && bot) took = t('log.draftBotTook', { who: `<b style="color:${PCOL[bot.id]}">${esc(this.pname(bot.id))}</b>`, card: `<b>${esc(this.db.lname(two.cards.find((c) => !v.pending.cards.includes(c))))}</b>` });
+      this.draftPassed = [];
+    }
     let alt = '';
     const think = step?.think;
     if (think?.top?.length > 1 && think.total > 0) {
@@ -236,10 +457,12 @@ export class AppLog {
     const rv = this.revealText(v);
     if (rv && v.stage === 0 && v.last.player !== v.human) this.heldRevealLog = rv;
     else if (rv) alt = rv + (alt ? `<br>${alt}` : '');
-    const it = { t: t1, alt, th, c: PCOL[v.last.player] || '#666', g: v.gen };
+    if (took) alt = alt ? `${alt}<br>${took}` : took;   // (TFMBot's draft pick: in the feed too -- a player missed it there)
+    const it = { t: t1, alt, th, ...(lo ? { lo } : {}), c: PCOL[v.last.player] || '#666', g: v.gen, m: v.moves };   // (m: the move -- the tutorial points at its line)
     (this.feedItems ||= []).push(it);
     this.addFeedItem(it, true);
-    if (REPLAY == null) try { localStorage.setItem('tfmweb.feed', JSON.stringify(this.feedItems.slice(-4000))); } catch {}
+    for (const t2 of this.engLines(v)) { const it2 = { t: t2, alt: '', c: PCOL[v.last.player] || '#666', g: v.gen }; this.feedItems.push(it2); this.addFeedItem(it2, true); }
+    if (REPLAY == null) try { localStorage.setItem(FEED_KEY, JSON.stringify(this.feedItems.slice(-4000))); } catch {}
     if (v.last.player !== v.human && v.pending.player !== v.human && !this.rpCollect) this.setStatus(t1.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&'), true);
   }
   feedEl() {
@@ -253,9 +476,13 @@ export class AppLog {
     const alt0 = this.showThink ? it.alt : (it.alt || '').replace(/(<br>)?chose with [^<]*/g, '');   // (feed entries saved by older versions carry the search stats in alt)
     const extra = [alt0, this.showThink ? it.th : ''].filter(Boolean).join('<br>');
     // the full log shows what each move did too ("TFMBot +3 M€ · You −3 M€" for Hired Raiders...)
-    const li = h('li', '', `<small>G${it.g}</small> ${txt}${extra ? `<div class="alt">${this.uiFx.decorateLog(extra, this.db)}</div>` : ''}`);
-    $('#log-list').appendChild(li);
-    if (live) li.scrollIntoView({ block: 'end' });
+    const full = [extra, it.lo].filter(Boolean).join('<br>');   // (lo: the full log only -- the draft's offered cards)
+    const li = h('li', '', `<small>G${it.g}</small> ${txt}${full ? `<div class="alt">${this.uiFx.decorateLog(full, this.db)}</div>` : ''}`);
+    // the open log follows new entries while its reader is at the bottom; one who scrolled up to read keeps the place
+    // (scrollTop, not scrollIntoView: that also scrolled the page around it)
+    const L = $('#log-list'), follow = live && L.scrollHeight - L.scrollTop - L.clientHeight < 24;
+    L.appendChild(li);
+    if (follow) L.scrollTop = L.scrollHeight;
     const feed = this.feedEl();
     const item = h('div', 'fi', txt + (extra ? `<div class="alt">${this.uiFx.decorateLog(extra, this.db)}</div>` : ''));
     item.style.borderColor = it.c;
@@ -268,16 +495,17 @@ export class AppLog {
     const prev = item.nextElementSibling;
     if (prev && prev.dataset.g && +prev.dataset.g !== it.g) item.insertAdjacentHTML('afterend', `<div class="gdiv">${esc(t('gen.banner', { n: prev.dataset.g }))}</div>`);
     item.dataset.g = it.g;
+    if (it.m != null) item.dataset.m = it.m;
   }
   truncateFeed(n) {
     if (!this.feedItems || this.feedItems.length <= n) return;
     this.feedItems.length = n;
     $('#log-list').innerHTML = ''; this.feedEl().innerHTML = '';
     for (const it of this.feedItems) this.addFeedItem(it, false);
-    try { localStorage.setItem('tfmweb.feed', JSON.stringify(this.feedItems.slice(-4000))); } catch {}
+    try { localStorage.setItem(FEED_KEY, JSON.stringify(this.feedItems.slice(-4000))); } catch {}
   }
   restoreFeed() {
-    try { this.feedItems = JSON.parse(localStorage.getItem('tfmweb.feed') || '[]'); } catch { this.feedItems = []; }
+    try { this.feedItems = JSON.parse(localStorage.getItem(FEED_KEY) || '[]'); } catch { this.feedItems = []; }
     for (const it of this.feedItems) this.addFeedItem(it, false);
   }
 
@@ -303,7 +531,9 @@ export class AppLog {
     let s;
     switch (a.k) {
       case AK.PLAY: s = hideCards && a.free ? t('act.bonusPrelude') : t('act.play', { card: db.lname(a.card) }); break;   // (the bot's other two bonus preludes stay hidden)
-      case AK.SP: s = a.sp === 0 ? (hideCards ? t('act.sellN', { n: a.disc.length }) : t('act.sell', { cards: tj(a.disc.map((c) => db.lname(c))) })) : t('act.sp', { sp: spName(a.sp) }); break;
+      // (Tharsis Republic's first action comes as a free City project: owner, the replay analysis called it a standard project.
+      // The only corporation with one -- named even where the corporations aren't chosen yet: the replay's marks, drawn at its start)
+      case AK.SP: s = a.free ? t('act.firstCity', { card: cardName(db.byAnyName('Tharsis Republic')) }) : a.sp === 0 ? (hideCards ? t('act.sellN', { n: a.disc.length }) : t('act.sell', { cards: tj(a.disc.map((c) => db.lname(c))) })) : t('act.sp', { sp: spName(a.sp) }); break;
       case AK.MS: s = t('act.claim', { ms: maName(this.view.ms[a.ma % 5].name) }); break;
       case AK.AW: s = t('act.fund', { aw: maName(this.view.aw[a.ma % 5].name) }); break;
       case AK.BLUE: s = t('act.use', { card: db.lname(a.card) }); break;

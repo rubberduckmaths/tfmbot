@@ -3,6 +3,7 @@
 import { gfx } from '../quality.js';
 import * as THREE from 'three';
 import { BALL, BOX, Kit, TAU, V3, _c, _c2, dish, fbm2, hash2, hexCorner, smooth, vnoise } from './kit.js';
+import { adoptUber } from './uber.js';
 
 const ROCK = new THREE.IcosahedronGeometry(1, 0);                  // (a faceted rock)
 
@@ -312,6 +313,7 @@ export class RestrictedArt {
 }`);
     };
     m.customProgramCacheKey = () => 'raDome';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 0.7);
     return this.mats.raDome = m;
   }
@@ -339,6 +341,7 @@ float raN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f)
 }`);
     };
     m.customProgramCacheKey = () => 'raGround3';
+    adoptUber(m);                                   // (one program for all of these: uber.js)
     this.own(m, 0.55);
     return this.mats.raGround3 = m;
   }

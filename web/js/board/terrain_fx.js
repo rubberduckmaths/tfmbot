@@ -13,7 +13,7 @@
 // RELIEF_K * (relief difference per D) makes the vertical exaggeration
 // about x10: planet-scale relief is invisible at true scale.
 
-export const RELIEF_K = 16.0;
+export const RELIEF_K = 13.0;
 
 // helpers used inside the planet fragment shader; expects regUv(), reliefOf(),
 // iceOf(), uRH, uRC, uSun to be declared before it
@@ -91,6 +91,7 @@ vec3 frostFx(vec3 col, vec3 n, float off){
   vec2 ru=regUv(n);
   float h=texture2D(uRH,ru).r, hb=texture2D(uRH,ru,3.5).r;          // ~12-texel neighbourhood
   float pocket=smoothstep(0.006,0.03,hb-h);                          // >~200 m below the surroundings: crater floors
+  if(pocket<=0.0) return col;                                        // ([perf] no pocket, no frost: f = 0, without its two noises)
   float patchy=smoothstep(-0.25,0.45,snoise(n*260.0)+0.5*snoise(n*61.0));
   float f=pocket*patchy*cold*wr*mix(0.2,1.0,off)*(1.0-capIce(col));    // faint under the board: the hexes keep their relief
   return max(col, mix(col, vec3(0.83,0.85,0.9)*(0.9+0.2*dot(col,vec3(0.3,0.59,0.11))), f*0.6));   // frost only ever brightens
@@ -108,9 +109,12 @@ vec3 capMelt(vec3 col, vec3 n, vec2 uv){
     deep+=capIce(texture2D(uT,uv+vec2(cos(a)*r/(6.2832*cl),sin(a)*r/3.14159)).rgb);
   }
   deep=smoothstep(0.08,0.5,deep/8.0);                // the cap is streaked with dark troughs: ~half ice even deep inside
+  float m=max(uHeat-0.12,0.0)*0.7;                   // melt line (0 .. 0.62): the margins go first, the core stays
+  // [perf] thick = deep + 0.22*lobes, |lobes| <= 1.2: a point this deep in the cap stays ice (gone = 0) whatever the
+  // lobes -- without their two noises
+  if(deep-0.264>=m+0.05) return col;
   float lobes=0.6*snoise(n*9.0)+0.4*snoise(n*27.0);
   float thick=deep+0.22*lobes;                       // ~0 at the margins, ~1 deep in the cap
-  float m=max(uHeat-0.12,0.0)*0.7;                   // melt line (0 .. 0.62): the margins go first, the core stays
   float gone=ice*(1.0-smoothstep(m-0.05,m+0.05,thick));
   vec3 ground=vec3(0.47,0.27,0.17)*(0.55+0.6*dot(col,vec3(0.3,0.59,0.11)));   // keeps the ice's own relief detail
   ground*=mix(1.0,0.78,smoothstep(0.12,0.0,thick-m));  // freshly exposed: damp, darker
@@ -125,7 +129,7 @@ float cloudShadow(vec3 n, float off){
   vec3 q=normalize(n+(uSun-n*sz)*(0.012/max(sz,0.25)));             // the layer is 1.2% of R up
   float a=uTime*0.012;
   vec3 p=vec3(q.x*cos(a)-q.z*sin(a), q.y, q.x*sin(a)+q.z*cos(a));
-  float c=smoothstep(0.52,0.8,fbm(p*3.0+vec3(0.0,uTime*0.004,0.0),3)*0.5+0.5);
+  float c=smoothstep(0.52,0.8,uCBaked>0.5?cloudField(p).g:fbm(p*3.0+vec3(0.0,uTime*0.004,0.0),3)*0.5+0.5);   // (planet.js cloudField: baked)
   return 1.0-c*off*(0.28+uLife*0.25)*0.75;
 }
 `;
@@ -176,11 +180,15 @@ vec3 dustFx(vec3 lit, vec3 n, float offS){
   // the storm: a big soft blob wandering round the planet (one lap in ~17 min), billowy inside
   float a=uTime*0.006;
   vec3 c=normalize(vec3(cos(a), 0.8*sin(a), 0.12+0.1*sin(a*2.3)));      // circling the board ~80 deg out: on the limb, never over the hexes
+  float veil=0.1+0.05*snoise(n*3.0+vec3(uTime*0.005));
+  lit=mix(lit, vec3(0.8,0.55,0.36)*sunL, veil*dusty*offS);
+  // [perf] the storm only reaches near its centre: q strays from n by at most 0.18*sqrt(3)*|snoise| (< 0.39 rad of
+  // arc for |snoise| <= 1.2), and storm > 0 needs q within acos(0.935) = 0.362 rad of c -- so n within 0.75 rad
+  // (dot > 0.73). Farther, storm = 0 and st = 0: lit as it is, without the storm's six noises
+  if(dot(n,c)<0.72) return lit;
   vec3 q=n+0.18*vec3(snoise(n*2.2+uTime*0.01), snoise(n*2.2+7.0), snoise(n*2.2+13.0));
   float storm=smoothstep(0.935,0.975,dot(normalize(q),c));
   float bill=fbm(n*8.0+vec3(0.0,uTime*0.02,0.0),3)*0.5+0.5;         // billows: brighter tops, darker gaps
-  float veil=0.1+0.05*snoise(n*3.0+vec3(uTime*0.005));
-  lit=mix(lit, vec3(0.8,0.55,0.36)*sunL, veil*dusty*offS);
   float st=storm*dusty*offS*smoothstep(0.25,0.55,bill+0.25*storm);
   return mix(lit, vec3(0.92,0.66,0.43)*sunL*(0.85+0.4*bill), st*0.8);
 }
@@ -198,15 +206,20 @@ float seaIce(inout vec3 water, vec3 n, float basin, float level){
   float h=uHeat;
   if(h>=0.53) return 0.0;
   float depth=clamp((level-basin)/0.25,0.0,1.0);                     // 0 at the shore .. 1 deep
-  // floe field: big floes, broken by smaller cracks, pulled apart into leads
-  float f=0.6*(snoise(n*16.0)*0.5+0.5)+0.4*(snoise(n*47.0+3.0)*0.5+0.5);
-  float lead=smoothstep(0.035,0.0,abs(snoise(n*9.0+11.0)))*0.35;     // long open leads
-  f-=lead;
   // threshold: ~50-60% cover at -30, only floes (~15%) at -18, none at -10
   float t=h<0.32?mix(0.495,0.675,h/0.32):mix(0.675,0.95,(h-0.32)/0.21);
   t+=depth*0.05-(1.0-depth)*0.03;                                     // the deep water opens first
+  // floe field: big floes, broken by smaller cracks, pulled apart into leads
+  float s16=snoise(n*16.0);
+  // ([perf] f is at most this with the second noise at 1.2 and no lead: at or under t-0.005 no ice covers here -- op 0,
+  // without the other three noises)
+  if(0.6*(s16*0.5+0.5)+0.44<=t-0.005) return 0.0;
+  float f=0.6*(s16*0.5+0.5)+0.4*(snoise(n*47.0+3.0)*0.5+0.5);
+  float lead=smoothstep(0.035,0.0,abs(snoise(n*9.0+11.0)))*0.35;     // long open leads
+  f-=lead;
   float core=smoothstep(t,t+0.07,f);                                  // 0 at the floe edge .. 1 in the thick core
   float cover=smoothstep(t-0.005,t+0.02,f);
+  if(cover<=0.0) return 0.0;                                          // ([perf] no ice here: op 0, without the ridge noise)
   float ridge=snoise(n*90.0+7.0)*0.5+0.5;
   vec3 ice=vec3(0.36,0.46,0.56)*(0.9+0.2*ridge);                     // grey-blue pack ice, ridged
   float op=cover*mix(0.45,0.92,core);                                 // translucent thin edges, near-opaque cores

@@ -363,5 +363,6 @@ export class ValleyArt {
       }
     }
     U.uChN.value = n;
+    B.basinSkip?.();
   }
 }

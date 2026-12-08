@@ -23,6 +23,8 @@ import { SettlementArt } from './settlements.js';
 import { ValleyArt } from './valley.js';
 import { WaterArt } from './water.js';
 import { TileAnimJobs } from './anim_jobs.js';
+import { asset } from '../../assets.js';
+import { UBER } from './uber.js';
 
 export class TileArt {
   // env: constants and helpers shared with board3d.js
@@ -35,6 +37,17 @@ export class TileArt {
     this.tex = {};
     this.st = { gen: 1, temp: -30, oxy: 0, oceans: 0 };
     this.time = { value: 0 };
+    UBER.standard.makeAll = UBER.basic.makeAll = () => this.uberKinds();
+  }
+  // every tile material with GLSL of its own, made before the program they share is fixed (uber.js): the merge
+  // holds every kind whatever this game builds, so it is one program on every map, level and page load
+  uberKinds() {
+    const tmp = (key, make) => { const had = this.mats[key]; make(); if (!had) delete this.mats[key]; };
+    this.capMarbleMat(); this.capGroundMat(); this.capMoveMat(false); this.capMoveMat(true); this.comGlassMat();
+    this.imSurf(); this.imFlick(); this.imBelt(); this.imAnimMat(); this.imGround();
+    this.lavaMat(); this.moAnimMat(); this.moholeGroundMat(); this.ecoAnimMat(); this.ecoGroundMat(); this.nucGroundMat();
+    for (const k of ['nrSpin', 'nrLamp', 'nrPanel', 'nrConc']) this.nrMat(k);
+    this.raDomeMat(); tmp('raGround3', () => this.raGroundMat(null));
   }
 
   // ---------------------------------------------------------------- stage
@@ -46,7 +59,9 @@ export class TileArt {
   // greenery's look: 0 pioneer lichen and moss (thin cold air), 1 shrubland and young woods, 2 lush forest
   // (the standard tileset -- Settings > Tiles, the default -- is always the grown forest: board.variedTiles off)
   get fstage() { const s = this.st; return !this.b.variedTiles ? 2 : s.oxy >= 9 && s.temp >= -10 ? 2 : s.oxy >= 4 ? 1 : 0; }
-  get grow() { const s = this.st; return Math.min(3, Math.floor(Math.max((s.gen - 1) / 3, this.prog * 3.6))); }
+  // (the standard tileset -- the default -- is always the late-game city, from its first one: owner 10-17 "just go to the late
+  // game cities from the start. Varied tiles is when we care to change the look" -- as its forests are always grown)
+  get grow() { const s = this.st; return !this.b.variedTiles ? 3 : Math.min(3, Math.floor(Math.max((s.gen - 1) / 3, this.prog * 3.6))); }
 
   setGlobals(temp, oxy, oceans) {
     Object.assign(this.st, { temp, oxy, oceans });
@@ -54,12 +69,15 @@ export class TileArt {
     this.applyStage();
     this.refresh();
   }
+  // the greenery mist's strength: it thickens with the oxygen, but levels off from 60 % of the way (owner: a little too
+  // much steam off the forests at the high-oxygen stage -- the top was 1.0, now 0.7; the early and middle game unchanged)
+  mistLevel() { return 0.25 + 0.75 * Math.min(this.life, 0.6); }
   // material-level stage (no rebuild): frost, lights, lushness
   applyStage() {
     const M = this.mats;
     const life = this.b.variedTiles ? this.life : 1;      // (the standard tileset's forests are always lush)
     if (M.frost) { M.frost.opacity = 0.5 * this.frost; M.frost.visible = this.frost > 0.02; }   // (no draw at all once it has thawed)
-    if (this.mistFade) this.mistFade.value = 0.25 + 0.75 * this.life;
+    if (this.mistFade) this.mistFade.value = this.mistLevel();
     // greenery (board3d's shared foliage): dull and olive in thin air, lush green as the oxygen rises
     if (this.b.folMat) { this.b.folMat.color.setRGB(0.9 + 0.1 * life, 0.9 + 0.1 * life, 0.72 + 0.28 * life); this.b.folMat.emissive?.setRGB(0.02, 0.05, 0.015); }   // (the emissive: softer self-shadow in the canopy)
     // city lights: brighter and more of them lit as the cities grow
@@ -411,7 +429,7 @@ export class TileArt {
       case 'glow': m = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }); break;
       case 'blink': m = new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }); break;
       case 'blinkA': m = new THREE.MeshBasicMaterial({ color: 0xffb020, toneMapped: false }); break;
-      case 'beam': m = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }); break;
+      case 'beam': m = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false }); break;   // (additive: one pass is the same picture, one program)
       case 'frost': m = new THREE.MeshStandardMaterial({ color: 0xf4f8ff, map: this.frostTex(), transparent: true, opacity: 0.5 * this.frost, depthWrite: false, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -1 }); m.visible = this.frost > 0.02; break;
       case 'ground': m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }); break;
       case 'glass': m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.85, envMapIntensity: 1 }); break;
@@ -714,7 +732,7 @@ export class TileArt {
       if (im) c.drawImage(im, w / 2 - 62, h / 2 - 62, 124, 124);
       if (!im && img) { c.save(); hex(8); c.clip(); c.drawImage(base, -2, -2, w + 4, h + 4); c.restore(); }
       hex(7); c.lineWidth = 4; c.strokeStyle = 'rgba(190,245,255,0.95)'; c.stroke();
-    }, img ? [img] : ['assets/tiles/special.png', `assets/tiles/${icon}.png`]);
+    }, img ? [img] : [asset('tiles/special.png'), asset(`tiles/${icon}.png`)]);
     const sm = (this.emblemMats ||= {})[icon] ||= Object.assign(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }), { userData: { shared: true } });
     const sp = new THREE.Sprite(sm);
     const k = this.kOf(ctx.cell);

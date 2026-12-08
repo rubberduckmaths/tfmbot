@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { tName } from '../i18n.js';
 import { BONUS_COST, BONUS_ICON, HEX_R, bonusIconUrl } from './layout.js';
 import { canvasTex, disposeTree, hexPath } from './model_kit.js';
+import { asset } from '../assets.js';
 
 export class BoardCells {
   // curved hex cap hugging the sphere; uv = the pointy-top hex image box
@@ -111,7 +112,7 @@ export class BoardCells {
           g.fillStyle = '#ffe9d2'; g.fillText(ln.toUpperCase(), w / 2, y);
         });
       }
-    }, [...icons.map(bonusIconUrl), ...(cost ? ['assets/res/megacredit.png'] : [])]);
+    }, [...icons.map(bonusIconUrl), ...(cost ? [asset('res/megacredit.png')] : [])]);
   }
 
   buildCell(cell) {
@@ -144,7 +145,7 @@ export class BoardCells {
         this.scene.add(body);
         (this.moons ||= []).push(body);
       } else this.makeStation(cell, W, at);
-      if (isGanymede && !this.jupiter) this.makeJupiter(cell, W);
+      if (isGanymede && !this.jupiter) { this.jupiterAt = [cell, W]; this.ensureLevel?.(); }   // (decoration: Board3D ensureLevel, not at Low)
       if (isGanymede) this.makeGanymedeHaven(cell, W, this.moons[this.moons.length - 1]);
       const lbl = cell.lbl = this.label(tName('space.', cell.name) || 'Colony');
       lbl.position.copy(cell.proj(0, 1.02, 0.1));
@@ -212,7 +213,7 @@ export class BoardCells {
     const gap = g.userData.rimGap, gd = gap && ((x, y) => Math.min(...gap.map(([gx, gy, r]) => Math.hypot(x - gx, y - gy) / r)));
     const fade = gap && ((x, y) => { const t = Math.max(0, Math.min(1, (gd(x, y) - 0.55) / 0.45)); return t * t * (3 - 2 * t); });
     const band = new THREE.Mesh(this.hexBand(cell, H + 0.004, [[0.968, 1], [0.928, 1], [0.88, 0.5], [0.76, 0]], pc, gap ? 24 : 6, 0, fade),
-      (this.rimMats ||= {})[pc] ||= new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 }));
+      (this.rimMats ||= {})[pc] ||= new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -3 }));   // (one pass: a flat band, the same picture -- one program, not a back-face one too)
     band.renderOrder = 3;
     band.position.sub(cell.center);
     g.add(band);
