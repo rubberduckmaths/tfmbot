@@ -9,6 +9,7 @@ import { MAPS } from './content.js';
 import { ANIM_SPEEDS, CARD_SIZES, FEED_KEY, FONT_SIZES, PCOL, PHONE_DRAWER, Q, REPLAY, SAVE_KEY, SEED_Q, SMALL_SCREEN, TUTORIAL, boot, maName, pace, seedParity, anonId, tiedIds } from './shared.js';
 import { apiUrl } from '../paths.js';
 import { asset } from '../assets.js';
+import { cardArtOn, setCardArt } from '../cards/card_art.js';
 
 // [F109 / METER1, tfmc 045cc58] the meter shows evald's p through training's display calibration, fitted on this site's
 // games (Platt per generation bucket, cross-validated by game): the raw p under-read the human, most in the late game
@@ -202,7 +203,7 @@ export class AppChrome {
     if (!menu || menu.querySelector('.mtabs')) return;
     const lab = (id) => document.getElementById(id)?.closest('label');
     const game = ['set-sims', 'set-autoconf', 'set-confirm1', 'set-confirmpass'].map(lab).filter(Boolean);
-    const disp = ['set-gfx', 'set-board', 'set-tiles', 'set-cards', 'set-font', 'set-panels', 'set-odds', 'set-anim', 'set-music', 'set-sfx', 'set-lang'].map(lab).filter(Boolean);
+    const disp = ['set-gfx', 'set-board', 'set-tiles', 'set-cards', 'set-font', 'set-panels', 'set-odds', 'set-cardart', 'set-anim', 'set-music', 'set-sfx', 'set-lang'].map(lab).filter(Boolean);
     let at = menu.querySelector('h3');
     for (const el of [$('#btn-new')?.closest('.row'), menu.querySelector('.seedrow'), $('#btn-tutorial'), $('#menu-feedback')]) if (el) { at.after(el); at = el; }
     const bar = h('div', 'mtabs', `<button type="button" data-tab="game" data-i18n="menu.tabGame">${esc(t('menu.tabGame'))}</button><button type="button" data-tab="display" data-i18n="menu.tabDisplay">${esc(t('menu.tabDisplay'))}</button>`);
@@ -579,6 +580,10 @@ export class AppChrome {
     // choice made is kept, on any device ('odds'; the older phones-only 'phoneOdds' opt-in carries over)
     const po = h('label', '', `<input type="checkbox" id="set-odds"> <span data-i18n="menu.odds">${esc(t('menu.odds'))}</span>`);
     pz.after(po);
+    const ca = h('label', '', `<input type="checkbox" id="set-cardart"> <span data-i18n="menu.cardArt">${esc(t('menu.cardArt'))}</span>`);
+    po.after(ca);
+    $('#set-cardart').checked = cardArtOn();
+    $('#set-cardart').onchange = (e) => setCardArt(e.target.checked);
     this.oddsPref();
     document.body.classList.toggle('show-odds', this.oddsOn);
     $('#set-odds').checked = this.oddsOn;

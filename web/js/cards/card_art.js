@@ -799,7 +799,13 @@ function pump() {
   }
   if (queue.length) idle(pump); else pumping = false;
 }
+// Settings > Card pictures (owner 12-16: off by default -- the pictures made the cards look cluttered; text and icons only).
+// The choice is the class card-art on <html> (app.css shows the picture slot only under it); while off nothing is fetched
+export const cardArtOn = () => document.documentElement.classList.contains('card-art');
+export function setCardArt(on) { document.documentElement.classList.toggle('card-art', !!on); try { localStorage.setItem('cardArt', on ? '1' : '0'); } catch {} }
+try { document.documentElement.classList.toggle('card-art', localStorage.getItem('cardArt') === '1'); } catch {}
 export function watchArt(slot, card) {
+  if (!cardArtOn()) return;
   if (!slot || typeof IntersectionObserver === 'undefined' || gfx.low) return;
   if (cache.has(card.id)) { const u = cacheGet(card.id); if (u) { slot.firstElementChild.style.backgroundImage = `url(${u})`; slot.classList.add('on'); } return; }
   slot._card = card;

@@ -211,7 +211,11 @@ export class Recorder {
   }
   finish() {
     if (this.upP) return;
-    this.upP = this.upload().then((id) => { this.uploaded = id; this.saveMeta(); this._res(id); return id; }, (e) => { console.warn('replay upload:', e.message || e); this._rej(e); });
+    // (the answer belongs to the game that was recorded: when a new game had begun before the upload came back, its id
+    // became the NEW game's -- that game was then never uploaded and its own link opened the old replay; 12-10)
+    const gid = this.gid;
+    this.upP = this.upload().then((id) => { if (this.gid !== gid) return id; this.uploaded = id; this.saveMeta(); this._res(id); return id; },
+      (e) => { console.warn('replay upload:', e.message || e); if (this.gid === gid) this._rej(e); });
   }
   payload() {
     const last = this.views[this.views.length - 1];
@@ -223,7 +227,7 @@ export class Recorder {
     };
   }
   async upload() {
-    if (!this.steps.length || !this.static) throw new Error('nothing recorded');
+    if (this.steps.length < 2 || !this.static) throw new Error('nothing recorded');   // (one position is not a replay)
     const json = JSON.stringify(this.payload());
     let body = json, type = 'application/json';
     try {

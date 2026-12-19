@@ -440,7 +440,15 @@ export class AppLog {
     if (v.pending?.kind === D.RESEARCH && v.pending.player === v.human && this.draftPassed?.length) {
       const two = this.draftPassed.find((d) => d.g === v.gen && d.cards.length === 2 && d.cards.filter((c) => v.pending.cards?.includes(c)).length === 1);
       const bot = v.players.find((x) => x.id !== v.human);
-      if (two && bot) took = t('log.draftBotTook', { who: `<b style="color:${PCOL[bot.id]}">${esc(this.pname(bot.id))}</b>`, card: `<b>${esc(this.db.lname(two.cards.find((c) => !v.pending.cards.includes(c))))}</b>` });
+      if (two && bot) {
+        const who = `<b style="color:${PCOL[bot.id]}">${esc(this.pname(bot.id))}</b>`, nm = (id) => `<b>${esc(this.db.lname(id))}</b>`;
+        took = t('log.draftBotTook', { who, card: nm(two.cards.find((c) => !v.pending.cards.includes(c))) });
+        // (a player, 12-10: the log missed the last card you took and the last one given to the opponent) the two cards
+        // nobody picks: yours is the one of those two that came back, TFMBot's the single card you passed at your third pick
+        took += '<br>' + t('log.draftLastYou', { card: nm(two.cards.find((c) => v.pending.cards.includes(c))) });
+        const one = this.draftPassed.find((d) => d.g === v.gen && d.cards.length === 1);
+        if (one) took += '<br>' + t('log.draftLastBot', { who, card: nm(one.cards[0]) });
+      }
       this.draftPassed = [];
     }
     let alt = '';

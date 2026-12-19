@@ -271,7 +271,11 @@ async function runBot() {
       if (k === D.OVER) {
         if (finishing) { finishing = false; post({ t: 'finish', on: false, done: true }); }
         post(state({ over: true }));
-        post({ t: 'gamelog', meta: gameMeta, log, final: JSON.parse(api.view()) });
+        // (once per finished game: a finished game restored by a reload runs through here again, and so does the last
+        // move taken back and made again -- 1,131 of the main site's 8,547 game-log lines were such copies. Posted again
+        // only when the end is another one: `logged` = the moves made and the final scores, and it travels with the save)
+        { const fin = JSON.parse(api.view()), key = fin.moves + ':' + fin.players.map((q) => q.vp.total).join('-');
+          if (gameMeta.logged !== key) { post({ t: 'gamelog', meta: gameMeta, log, final: fin }); gameMeta.logged = key; } }
         break;
       }
       if (p === api.human() || k === D.NONE || awaitingConfirm) break;
