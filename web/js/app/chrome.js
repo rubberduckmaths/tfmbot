@@ -10,6 +10,7 @@ import { ANIM_SPEEDS, CARD_SIZES, FEED_KEY, FONT_SIZES, PCOL, PHONE_DRAWER, Q, R
 import { apiUrl } from '../paths.js';
 import { asset } from '../assets.js';
 import { cardArtOn, setCardArt } from '../cards/card_art.js';
+import { SIMS_KEY } from '../sims.js';
 
 // [F109 / METER1, tfmc 045cc58] the meter shows evald's p through training's display calibration, fitted on this site's
 // games (Platt per generation bucket, cross-validated by game): the raw p under-read the human, most in the late game
@@ -537,7 +538,7 @@ export class AppChrome {
         });
       };
     }
-    $('#set-sims').onchange = (e) => { localStorage.setItem('sims', e.target.value); this.toast(t('toast.sims', { n: fmtNum(+e.target.value) })); this.worker.postMessage({ t: 'settings', settings: { sims: +e.target.value } }); };
+    $('#set-sims').onchange = (e) => { localStorage.setItem(SIMS_KEY, e.target.value); this.toast(t('toast.sims', { n: fmtNum(+e.target.value) })); this.worker.postMessage({ t: 'settings', settings: { sims: +e.target.value } }); };
     // graphics quality (board/quality.js): Auto shows the level it is on
     const gfxLabel = () => { const o = $('#set-gfx').options[0]; o.textContent = gfx.setting === 'auto' ? t('gfx.autoLevel', { level: tHas('gfx.' + gfx.level) ? t('gfx.' + gfx.level) : gfx.level }) : t('gfx.auto'); $('#set-gfx').value = gfx.setting; };
     this.gfxLabel = gfxLabel;

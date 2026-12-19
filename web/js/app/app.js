@@ -9,6 +9,7 @@ import { UiFx } from './ui_fx.js';
 import { WORKER_URL, apiUrl } from '../paths.js';
 import { Recorder, ReplayViewer } from '../replay/replay.js';
 import { t } from '../i18n.js';
+import { SIMS_DEFAULT, SIMS_KEY, SIMS_OPTIONS, simsOf } from '../sims.js';
 import CARD_TEXT from '../../data/cards.json' with { type: 'json' };
 import { CardDB } from '../cards/cards.js';
 import { prewarmStrike } from '../board/impact.js';
@@ -153,8 +154,9 @@ export class App {
     this.seedOffer = SEED_Q != null && !TUTORIAL && !!saved;
     this.firstRunPending = !saved && !Q.has('new') && !Q.has('map') && !Q.has('gallery') && REPLAY == null && !TUTORIAL && SEED_Q == null;   // first visit: offer the map menu
     if (!saved && REPLAY == null) try { localStorage.removeItem(FEED_KEY); } catch {}
-    const sims = +(Q.get('sims') || localStorage.getItem('sims') || 4096);
-    if (![...$('#set-sims').options].some((o) => +o.value === sims)) $('#set-sims').insertAdjacentHTML('afterbegin', `<option value="${sims}">${sims}</option>`);
+    // [LOOK2W] the new AI's strength setting (js/sims.js): the options, the default marked; old saved values ignored
+    const sims = simsOf(Q.get('sims') || localStorage.getItem(SIMS_KEY) || SIMS_DEFAULT);
+    $('#set-sims').innerHTML = SIMS_OPTIONS.map((n) => `<option value="${n}">${n}${n === SIMS_DEFAULT ? ` · ${esc(t('menu.simsDefault'))}` : ''}</option>`).join('');
     $('#set-sims').value = String(sims);
     $('#set-autoconf').checked = localStorage.getItem('autoConfirm') === '1';
     this.showThink = false;                         // (owner 11-07: TFMBot's search is never shown in the log -- the option is gone)

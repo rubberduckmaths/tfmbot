@@ -28,7 +28,7 @@ let M, api;
 let undoStack = [];
 let awaitingConfirm = false;
 let confirmWhat = '';             // 'preludes': the hold after your preludes (else your turn)
-let settings = { sims: 4096, apiBase: '../api/bot' };
+let settings = { sims: 512, apiBase: '../api/bot' };   // (the page sends js/sims.js SIMS_DEFAULT at init)
 let log = [];            // decision log for the server (training/review data)
 let gameMeta = {};
 let busy = false;
@@ -386,8 +386,8 @@ self.onmessage = async (e) => {
       let mig = null;
       try { mig = m.restore ? migrateSave(new Uint8Array(m.restore.bytes), m.restore.meta || {}, api.inner()) : null; } catch (e) { console.warn('save migration', e); }
       const sameInner = (mig?.meta?.inner >>> 0) === (api.inner() >>> 0);
-      // (the tail appends so far: S188h's knowledge, 448 bytes -- a window of 1 kB)
-      const resumes = !!(mig && sameInner && mig.bytes.byteLength <= api.sessSize() && mig.bytes.byteLength > api.sessSize() - 1024);
+      // (the tail appends so far: S188h's knowledge, 448 bytes; the new AI's records, 632 bytes -- a window of 2 kB)
+      const resumes = !!(mig && sameInner && mig.bytes.byteLength <= api.sessSize() && mig.bytes.byteLength > api.sessSize() - 2048);
       if (resumes) {
         restore(mig.bytes);
         api.refreshLegal();                         // (saved by an older build: its pending moves, made again by this one)

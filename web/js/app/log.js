@@ -554,6 +554,9 @@ export class AppLog {
     // the detail that tells two variants of the same action apart
     const extra = [];
     if (a.spend != null) { const sc = db.get(a.card)?.sc?.[a.ai ?? 0]?.[a.spend]; if (sc) extra.push(t('act.spend', { res: this.anyResName(sc[0]) })); }
+    // (a player, 12-19: the review read "TFMBot would pick: use Robinson Industries · You: use Robinson Industries" --
+    // WHICH production it raises was never said) the production a card action raises (Robinson Industries: pt)
+    if (a.pt != null) { const i = ['megacredits', 'steel', 'titanium', 'plants', 'energy', 'heat'].indexOf(a.pt); if (i >= 0) extra.push(t('take.prod', { n: '+1', res: resName(i) })); }
     if (a.or != null) { const tt = cardOrTitles(db.get(a.card))[a.or]; extra.push(tt ? (isEnglish() ? tt.toLowerCase() : tt) : t('act.option', { n: a.or + 1 })); }
     if (a.space != null) extra.push(t('act.at', { space: this.spaceWhere(a.space) }));
     if (a.rtc != null) extra.push(`→ ${db.lname(a.rtc)}`);
