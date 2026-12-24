@@ -217,6 +217,16 @@ export class AppChrome {
     show(k0);
   }
 
+  // a tile to place (setup tiles, bonus oceans, a card's tile): TFMBot's hex -- think.tile.pick, else the rc's place in
+  // pending.spaces -- flashes and is named; the placement stays the player's (owner 12-19: tile hints too)
+  showTileHint(idx, think) {
+    const sps = this.view?.pending?.spaces || [], s = think?.tile?.pick ?? (idx >= 0 ? sps[idx] : null);
+    if (s == null || s < 0 || !sps.includes(s)) return;
+    this.board.flashSpace(s, 0xfff27a);
+    this.board.ensureVisible(s);
+    this.toast(`${t('rec.pick')}: ${this.spaceWhere(s)}`, '#fff27a');
+  }
+
   showHint(idx, think) {
     if (idx < 0 || !this.legal) return;
     const a = this.legal[idx];

@@ -638,7 +638,7 @@ export class AppHud {
     $('#btn-undo').disabled = !this.canUndo || this.botThinking;
     $('#btn-confirm').classList.toggle('hidden', !this.awaitingConfirm);
     $('#btn-confirm').textContent = t(this.confirmWhat === 'preludes' ? 'btn.confirmPre' : 'btn.confirmTurn');
-    $('#btn-hint').classList.toggle('hidden', !(this.myTurn() && (this.view.pending.kind === D.ACTION || this.view.pending.kind === D.FG)));
+    $('#btn-hint').classList.toggle('hidden', !(this.myTurn() && [D.ACTION, D.FG, D.TILE].includes(this.view.pending.kind)));
   }
 
   // the turn status in the top bar, short -- "Action 1 of 2", "Confirm your turn", "TFMBot to move", "Draft"... -- where

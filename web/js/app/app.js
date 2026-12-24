@@ -310,7 +310,7 @@ export class App {
       // (a ✨ pick asked inside a dialog the player has since left -- e.g. on to the payment step -- is dropped: it used to
       // fall through to the 💡 toast "TFMBot would play..." (user, Giant Ice Asteroid); that toast is only for a 💡 asked
       // in this very position)
-      case 'hint': if (this.tut?.takeHint(m)) break; if (this.recFlow) { const rf = this.recFlow; this.recFlow = null; if (rf.el.isConnected) rf.fn(m.idx, m.think); break; } if (m.think?.pick) { this.applyPickRec?.(m.think.pick, m.think); break; } if (m.think?.setup || this.recPending) { this.applySetupRec?.(m.think?.setup); this.applyPickRec?.(null); break; } if (this.hintAsked === this.view?.moves) this.showHint(m.idx, m.think); break;
+      case 'hint': if (this.tut?.takeHint(m)) break; if (this.recFlow) { const rf = this.recFlow; this.recFlow = null; if (rf.el.isConnected) rf.fn(m.idx, m.think); break; } if (m.think?.pick) { this.applyPickRec?.(m.think.pick, m.think); break; } if (m.think?.setup || this.recPending) { this.applySetupRec?.(m.think?.setup); this.applyPickRec?.(null); break; } if (this.hintAsked === this.view?.moves) { if (this.view.pending.kind === D.TILE) this.showTileHint(m.idx, m.think); else this.showHint(m.idx, m.think); } break;
       case 'payopts': this.payModal(m.idx, m.stale ? { stale: true } : m.opts); break;
       case 'place': this.onPlace(m); break;                       // [S172] the next hex of a move being placed (flows.js)
       case 'save': this.save(m); break;

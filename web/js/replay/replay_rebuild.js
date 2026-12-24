@@ -110,6 +110,7 @@ export class ReplayRebuild {
   //   newGame(seed: decimal string, humanFirst: 0|1, map)   view() -> view object   legal() -> the legal list
   //   answer(ans) -> rc (the worker's answer messages)     place(idx, pay, picks) -> the next hex ({done} | {err} | {cand})
   //   snapshot() -> bytes   restore(bytes)   trig(cards | null, nmu) -> tw_rp_trig   bonusOcean(space) -> tw_rp_bonus_ocean
+  //   rpPass() -> tw_rp_pass (a TFMBot PASS after its turn's first action: RPFIX2)
   // rp: { views (whole, unredacted), steps ([{who, kind, ans, cut}]), seed, first (1: the human seat moved first),
   //       partial, full }
   constructor(E, rp) {
@@ -181,8 +182,9 @@ export class ReplayRebuild {
     const E = this.E;
     if (t.noop) return 0;                              // (a reload that restored the same position: replay_rebuild step)
     if (t.trig) E.trig([...t.trig.mu, ...t.trig.keep], t.trig.mu.length);
-    if (t.bo != null) E.bonusOcean(t.bo);
-    try { return E.answer(t.ans); } finally { if (t.trig) E.trig(null, 0); }
+    const bo = t.bo ?? t.ans?.bo;                      // ([RPFIX1] a TFMBot move's own bonus ocean: tw_answer_action)
+    if (bo != null) E.bonusOcean(bo);
+    try { return t.ans?.a === 'rppass' ? (E.rpPass ? E.rpPass() : -99) : E.answer(t.ans); } finally { if (t.trig) E.trig(null, 0); }
   }
 
   // play recorded step i into the engine (at position i - 1); '' = done and checked, else why not
@@ -200,7 +202,9 @@ export class ReplayRebuild {
     if (human && st.ans) tries.push({ ans: st.ans });
     const derived = this.derive(i);
     if (human) tries.push(...derived);
-    else {
+    // [RPFIX1] a player's move with no recorded answer may be "play for me" (TFMBot answered it, and chose its triggers
+    // as for its own moves): after the player's own tries, TFMBot's trigger choices too
+    if (!human || !st.ans) {
       // TFMBot's trigger choices: the cards it kept from a look (in the order they reached its hand), the cards
       // that left its hand other than by the move itself -- a Mars University discard, maybe of a card the move had
       // just drawn -- or none of those
@@ -209,7 +213,7 @@ export class ReplayRebuild {
       const held = [...a.players[p].hand, ...(rv ? rv.cards.map(([c]) => c) : [])];
       const gone = added(b.players[p].hand, held).filter((c) => c !== act.card && !(act.disc || []).includes(c));
       // (and as a last resort none at all: the engine's rules-0 choices, the bot server's own fallback)
-      const trigs = [{ mu: gone, keep }, ...(gone.length ? [{ mu: [], keep }] : []), null];
+      const trigs = [{ mu: gone, keep }, ...(gone.length ? [{ mu: [], keep }] : []), ...(human ? [] : [null])];
       for (const t of derived) for (const trig of trigs) tries.push(trig ? { ...t, trig } : t);
     }
     if (!tries.length) return `no answer for decision kind ${a.pending.kind}`;
@@ -218,7 +222,9 @@ export class ReplayRebuild {
     for (const t of tries) {
       const rc = this.apply(t);
       const v = rc === 0 ? E.view() : null;
-      if (v && [v, ...preChoice(v)].some((x) => viewKey(x) === viewKey(b))) { this.ans[i] = t; return ''; }
+      // ([RPFIX1] the same oceans in the list's order: the last move names the list's first one -- the board is the same)
+      const lastAs = (x) => (t.ans.reorder && x.last ? { ...x, last: { ...x.last, space: b.last?.space } } : x);
+      if (v && [v, ...preChoice(v)].some((x) => viewKey(lastAs(x)) === viewKey(b))) { this.ans[i] = t; return ''; }
       last = rc !== 0 ? `${t.ans.a} refused (${rc})` : viewDiff(v, b);
       if (snap) E.restore(snap);
     }
@@ -285,7 +291,32 @@ export class ReplayRebuild {
       if (rest.length) { const picks = this.picksFor(idx, pay, rest); if (picks) out.push({ a: 'place', idx, ...(pay ? { pay } : {}), picks }); }
       else if (pay) out.push({ a: 'pay', idx, pay });
     });
-    return out.slice(0, 6);
+    // [RPFIX1] the new AI's moves (12-19 on) are recorded as its own engine writes them, which differs from the site's list
+    // of the same move three ways: a blue card's fixed M-euro cost as a payment (Restricted Area pay {mc: 2}; the list's
+    // move has none: the engine pays it, and a separate pay answer is refused), no buy flag (Inventors' Guild; the list's
+    // buy 0), and two oceans in its own order (Ice Asteroid space 32, xs [31]; the list's 31, [32]). The list's move that
+    // matches up to those is tried too, after the answers above; like every answer, it counts only if the view it makes is
+    // the recorded one
+    const loose = [], tried = new Set(out.filter((t) => t.a === 'action').map((t) => t.idx));
+    const lkey = (a) => actKey({ ...a, buy: null }, { hexes: false, pay: false });
+    const hexset = (a) => JSON.stringify(hexesOf(a).sort((p, q) => p - q)), lk = lkey(act), hs = hexset(act), pk = JSON.stringify(payKey(act.pay));
+    // (a bonus ocean the listed move leaves to the engine -- a heat conversion or standard project reaching 0 C -- is
+    // named apart: bo, the rebuild's tw_rp_bonus_ocean, which tw_answer_action takes for a TFMBot move)
+    const own = act.bocean != null && act.bocean >= 0 ? hexset({ ...act, bocean: null }) : null;
+    L.forEach((x, idx) => {
+      if (tried.has(idx) || lkey(x) !== lk) return;
+      const bo = hexset(x) === hs ? null : own != null && x.bocean == null && hexset(x) === own ? act.bocean : undefined;
+      if (bo === undefined) return;
+      if (act.buy != null && x.buy !== act.buy) return;
+      if (x.pay && JSON.stringify(payKey(x.pay)) !== pk) return;             // (a listed move without one: the engine's own)
+      const reorder = bo == null && JSON.stringify(hexesOf(x)) !== JSON.stringify(hexesOf(act));
+      loose.push({ a: 'action', idx, ...(bo != null ? { bo } : {}), ...(reorder ? { reorder: 1 } : {}) });
+    });
+    // [RPFIX2] the new AI's PASS after its first action in a turn (owner 12-21: allowed when it is the better move). The
+    // site's list offers PASS only at a turn's start (END_TURN after that); the rebuild plays it through tw_rp_pass
+    // (TFMBot seats only), and like every answer it counts only if the next view is the recorded one
+    if (act.k === AK.PASS && !L.some((x) => x.k === AK.PASS) && L.some((x) => x.k === AK.END)) loose.push({ a: 'rppass' });
+    return [...out.slice(0, 6), ...loose.slice(0, 4)];
   }
   // the hexes of a staged placement, in the order the engine asks them: each one taken from the move's own hexes
   picksFor(idx, pay, hexes) {

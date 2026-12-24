@@ -308,7 +308,7 @@ export class AppDialogs {
       case D.PLAY_PRELUDE: {
         this.infoFn = null; this.okFn = null;
         const n = v.pending.cards.length;
-        return this.pickModal(esc(t(n > 1 ? 'pp.title' : 'pp.titleLast')), esc(t(n > 1 ? 'pp.sub' : 'pp.subLast')), v.pending.cards, 1, 1, (sel) => this.answer({ a: 'card', card: sel[0] }));
+        return this.pickModal(esc(t(n > 1 ? 'pp.title' : 'pp.titleLast')), esc(t(n > 1 ? 'pp.sub' : 'pp.subLast')), v.pending.cards, 1, 1, (sel) => this.answer({ a: 'card', card: sel[0] }), null, true);   // (✨ TFMBot's pick: owner 12-19)
       }
       case D.KEEP: {
         const k = v.pending.keep;
@@ -848,6 +848,8 @@ export class AppDialogs {
           return sc ? t('choice.spend', { n: sc[1], res: this.anyResName(sc[0], sc[1]) }) : t('choice.option', { n: v + 1 });
         }
         case 'var': return String(v);
+        // ([AUDIT1] Robinson Industries' tied lowest productions: the button read the engine's word, "megacredits")
+        case 'pt': { const i = ['megacredits', 'steel', 'titanium', 'plants', 'energy', 'heat'].indexOf(v); return i >= 0 ? resName(i) : String(v); }
         case 'xs': return tj(v.map((s) => this.spaceWhere(s)));
         default: return typeof v === 'object' ? JSON.stringify(v) : String(v);
       }

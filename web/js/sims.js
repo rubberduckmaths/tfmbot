@@ -1,8 +1,8 @@
-// [LOOK2W] the bot strength setting (search sims) for the new AI: 4 .. 512 (1024 once the Mac test shows it still gains).
+// [LOOK2W] the bot strength setting (search sims) for the new AI: 4 .. 1024 (owner 12-23).
 // SIMS_DEFAULT is the one place the site default lives (server.mjs BOT_SIMS must say the same). Stored under 'sims2':
 // the old 'sims' key (128 .. 8192, 4096 by default, for the old AI) is ignored on purpose (owner 12-18)
-export const SIMS_OPTIONS = [4, 16, 64, 256, 512];
-export const SIMS_DEFAULT = 512;
+export const SIMS_OPTIONS = [4, 16, 64, 256, 512, 1024];
+export const SIMS_DEFAULT = 1024;
 export const SIMS_KEY = 'sims2';
 // a stored / linked value: above the top option or unreadable -> the default; else the nearest option
 export function simsOf(v) {

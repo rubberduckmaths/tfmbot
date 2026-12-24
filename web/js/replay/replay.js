@@ -248,7 +248,7 @@ export class Recorder {
 const SPEEDS = [0.5, 1, 2, 4];
 // the decisions TFMBot gives a hint for (csrc/tw_api.c tw_hint): a tile's hex, a look-then-buy and the order of the
 // preludes have none
-const HINT_KINDS = [D.SETUP, D.DRAFT, D.RESEARCH, D.ACTION, D.FG, D.PRELUDE_PLAY, D.KEEP, D.TRIGGER, D.BONUS];
+const HINT_KINDS = [D.SETUP, D.DRAFT, D.RESEARCH, D.ACTION, D.FG, D.PRELUDE_PLAY, D.KEEP, D.TRIGGER, D.BONUS, D.PLAY_PRELUDE, D.TILE];
 
 // this build's cards + one map, from its own engine in a worker of its own (only the
 // 'static' request: no game, no bot, nothing saved) -> {data, map}
@@ -819,7 +819,8 @@ export class ReplayViewer {
   showRpHint(i, m) {
     if (this.decI === i) return this.decHint(i, m);
     const A = this.app, db = A.db, v = this.views[i], nx = this.views[i + 1], k = v.pending.kind, th = m.think;
-    if (m.err || !(th?.setup || th?.pick || th?.top?.length || m.act)) {
+    const tileAt = k === D.TILE ? th?.tile?.pick ?? (m.rc >= 0 ? v.pending.spaces?.[m.rc] : null) : null;
+    if (m.err || !(th?.setup || th?.pick || th?.top?.length || m.act || tileAt != null)) {
       const msg = m.err === 'version' ? t('toast.reloadManual') : m.err === 'busy' || m.err === 'net' ? t('rp.hintLater') : this.naText(m.why);
       this.hintBox(`💡 ${esc(msg)}`, [], '');
       return;
@@ -834,6 +835,11 @@ export class ReplayViewer {
       title = esc(t('rec.pick'));
       rows = [[t('tab.corp'), [th.setup.corp], g[0]?.chosen], [t('tab.preludes'), th.setup.pre, g[1]?.chosen], [t('rp.projects'), th.setup.buys, g[2]?.chosen]]
         .map(([label, ids, ch]) => row(`<i>${esc(label)}</i>${names(ids, ch)}`));
+    } else if (k === D.TILE) {
+      // a tile: TFMBot's hex, named and flashed (what was played is the caption below)
+      title = esc(t('rec.pick'));
+      rows = [row(esc(A.spaceWhere(tileAt)))];
+      A.board.flashSpace?.(tileAt, 0xfff27a);
     } else if (th?.pick && k !== D.PRELUDE_PLAY) {
       title = esc(t('rec.pick'));
       if (k === D.TRIGGER) {

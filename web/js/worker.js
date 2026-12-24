@@ -28,7 +28,7 @@ let M, api;
 let undoStack = [];
 let awaitingConfirm = false;
 let confirmWhat = '';             // 'preludes': the hold after your preludes (else your turn)
-let settings = { sims: 512, apiBase: '../api/bot' };   // (the page sends js/sims.js SIMS_DEFAULT at init)
+let settings = { sims: 1024, apiBase: '../api/bot' };   // (the page sends js/sims.js SIMS_DEFAULT at init)
 let log = [];            // decision log for the server (training/review data)
 let gameMeta = {};
 let busy = false;
@@ -194,6 +194,7 @@ const rpEngine = {
   restore: (b) => restore(b),
   trig: (cards, nmu) => (cards ? withU16(cards, (p) => M.ccall('tw_rp_trig', null, ['number', 'number', 'number'], [p, cards.length, nmu])) : M.ccall('tw_rp_trig', null, ['number', 'number', 'number'], [0, -1, 0])),
   bonusOcean: (s) => M.ccall('tw_rp_bonus_ocean', null, ['number'], [s]),
+  rpPass: () => M.ccall('tw_rp_pass', 'number', [], []),
 };
 // the bot server's hint for a rebuilt position: op=rphint (server.mjs: a per-client limit, sims capped, behind the
 // live games' requests). Never reloads the page (a 409 says this page's engine is older than the server's)
@@ -514,7 +515,9 @@ self.onmessage = async (e) => {
       post({ t: 'thinking', on: true, msg: 'TFMBot is considering your options…' });
       const s0 = snapshot(), p = [], g = gameNo;
       try {
-        for (const yes of [1, 0]) {
+        const h = await botCall('hint').catch(() => null);   // (owner 12-19: the new AI's buy; an older botd answers -1)
+        if (g === gameNo && (h?.rc === 0 || h?.rc === 1)) p.push(h.rc, 1 - h.rc);   // (as two outcomes: the pick wins)
+        for (const yes of p.length ? [] : [1, 0]) {
           restore(s0);
           if (M.ccall('tw_answer_buy', 'number', ['number'], [yes]) !== 0) { p.push(null); continue; }
           // (the evaluator reads a position from the side of the player to move: yours, or 1 - TFMBot's -- two players)
