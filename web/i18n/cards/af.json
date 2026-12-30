@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olympus-konferensie",
-  "desc": "Wanneer jy 'n wetenskapmerker speel, hierdie een ingesluit, voeg óf 'n wetenskaphulpbron by hierdie kaart, óf verwyder 'n wetenskaphulpbron van hierdie kaart om 'n kaart te trek."
+  "effects": [
+   "Wanneer jy 'n wetenskapmerker speel, hierdie een ingesluit, voeg óf 'n wetenskaphulpbron by hierdie kaart, óf verwyder 'n wetenskaphulpbron van hierdie kaart om 'n kaart te trek."
+  ]
  },
  "Physics Complex": {
   "name": "Fisikakompleks",
@@ -335,8 +337,7 @@
   "desc": "Verhoog jou M€-produksie 1 stap vir elke ruimtemerker wat jou TEENSTANDERS het."
  },
  "Trans-Neptune Probe": {
-  "name": "Trans-Neptunus-sonde",
-  "desc": "'n Diepruimtesonde: 1 OP werd."
+  "name": "Trans-Neptunus-sonde"
  },
  "Tropical Resort": {
   "name": "Tropiese Oord",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Voëls",
-  "desc": "Verlaag enige plantproduksie 2 stappe. 1 OP per dier op hierdie kaart.",
+  "desc": "Verlaag enige plantproduksie 2 stappe.",
   "actions": [
    "Voeg 'n dier by hierdie kaart."
   ],

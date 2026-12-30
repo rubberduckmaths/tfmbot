@@ -749,8 +749,8 @@ export class MoonFx {
     const m = this.smallMoon('europa', pos, rad, europaFrag(this.H.noiseGLSL), [-0.15, 1.2, 0.08], parts, L, 0x9fd4ff, sites);
 
     // the water run: now and then one tanker leaves Europa for the inner system (down and right, passing under
-    // Jupiter toward Mars), along an unseen path -- the owner (10-10) found a constant stream of three tankers on a
-    // drawn, pulsing lane "a bit over the top"
+    // Jupiter toward Mars), along an unseen path (a constant stream of three tankers on a
+    // drawn, pulsing lane was too much)
     const d0 = LAYOUT.europa[3];
     const P0 = pos.clone().add(this.screenAt(1, 0.6, d0).sub(this.screenAt(0, 0, d0)).setLength(rad * 1.1));
     const P1 = this.screenAt(-1.05, -1.1, d0 - 4);

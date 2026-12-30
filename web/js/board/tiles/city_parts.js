@@ -25,7 +25,7 @@ export class CityParts {
       urban: 'urbanCity', open: 'openCity', lavatube: 'lavaTubeCity', stronghold: 'strongholdCity', settlement: 'settlementCity', arcology: 'arcologyCity', spires: 'spireCity', coruscant: 'coruscantCity' }[style];
     const fn = name && this[name] && (() => this[name](ctx, style === 'crater'));
     if (!fn) {                                       // the classic skyline (board3d's own city), taller as the game goes on
-      // late in the game it fills in like Tharsis Republic's founding city (owner 10-17): from growth stage 2 (half) to 3 (full),
+      // late in the game it fills in like Tharsis Republic's founding city: from growth stage 2 (half) to 3 (full),
       // fewer parks, towers over most of its blocks, taller low-rises -- the early stages exactly as before
       ctx.city(ctx.space * 7 + 2, 24, 0.82 + 0.14 * this.grow, false, false, Math.max(0, Math.min(1, (this.grow - 1) / 2)));
       return;

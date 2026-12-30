@@ -1,6 +1,7 @@
 // tile_meshes.js -- Board3D mixin: placing tiles -- syncing the board with the view's tiles, the classic tile
 // models, the drop-in and its dust (each tile's own art is TileArt, in tiles/).
 import * as THREE from 'three';
+import { FESTIVE } from '../festive.js';
 import { gfx } from './quality.js';
 import { mergeGeometries, mergeVertices } from '../../vendor/BufferGeometryUtils.js';
 import { CITY, CITY_FINE, DEC, ECO_DOME_S, ECO_FEAT, ECO_PATH, ECO_PLAZA, ECO_POND, ECO_SPOKES, ECO_V, ECO_Y, MARK, MARK_CLEAR, cityGroundTex, clearingTex, ecoGroundTex, ecoPondPts, facadeTex, glassTex, groundTex, inClearing, lumpy, markerTex, shadeByHeight, srand, vhash } from './model_kit.js';
@@ -97,13 +98,18 @@ export class BoardTiles {
       const pts = this.scatter(n, seed, inset, 0.085).filter(([x, y]) => !inClearing(x, y, 0.065) && !(y > MARK.y - 0.03 && Math.hypot(x - MARK.x, y - MARK.y) < 0.27));
       const conifers = [], broads = [], poplars = [];
       pts.forEach(([x, y], i) => {
-        const kind = i % 7 === 0 ? 2 : i % 4 === 0 ? 1 : 0, s = (kind === 1 ? 1.0 : 1.05) + r() * 0.55, rot = r() * 6.28;
+        const kind = FESTIVE ? 0 : i % 7 === 0 ? 2 : i % 4 === 0 ? 1 : 0, s = (kind === 1 ? 1.0 : 1.05) + r() * 0.55, rot = r() * 6.28;
         const c = kind === 0 ? new THREE.Color().setHSL(0.3 + r() * 0.07, 0.42 + r() * 0.2, 0.2 + r() * 0.1)
           : kind === 1 ? new THREE.Color().setHSL(r() < 0.1 ? 0.1 + r() * 0.05 : 0.22 + r() * 0.08, 0.5 + r() * 0.2, 0.3 + r() * 0.1)
           : new THREE.Color().setHSL(0.24 + r() * 0.05, 0.45, 0.28 + r() * 0.08);
         [conifers, broads, poplars][kind].push({ x, y, lift: H, s, rot, c });
       });
       inst(K.conifer, fol, conifers);
+      if (FESTIVE) {                                                // (Christmas trees -- snow on the branches, lights, a star)
+        const F = this.festiveKit(), plain = conifers.map(({ c, ...o }) => o);
+        inst(F.snow, F.snowMat, plain);
+        if (!gfx.low) { const l = inst(F.lights, F.lightMat, plain.filter((_, i) => i % 5 < 3)); if (l) l.castShadow = l.receiveShadow = false; }
+      }
       inst(K.broad, fol, broads);
       inst(K.poplar, fol, poplars);
       const bark = this.barkMat ||= new THREE.MeshStandardMaterial({ color: 0x6e4c2e, roughness: 0.95 });
@@ -126,7 +132,7 @@ export class BoardTiles {
     // marker. Facade textures tile by real size so floors match across tiers.
     const city = (seed, n, tall, gold, capitol = false, dense = 0) => {   // (dense 0..1: the standard late-game city -- city_parts.js)
       wall(0x5e5048);
-      // the dense city (the standard late-game one) on the finer grid, near Tharsis Republic's city (owner 10-17)
+      // the dense city (the standard late-game one) on the finer grid, near Tharsis Republic's city
       const G = dense > 0 && !capitol ? CITY_FINE : CITY;
       const gtex = G === CITY ? (this.cityTex ||= cityGroundTex()) : (this.cityTexFine ||= cityGroundTex(CITY_FINE));
       // (the streets glow faintly: they lie in the towers' shade -- model_kit.js facadeTex, the sandstone & teal look)
@@ -195,7 +201,7 @@ export class BoardTiles {
       const C = (h, s2, l) => new THREE.Color().setHSL(h, s2, l);
       const facadeTint = () => gold ? C(0.12 + r() * 0.03, 0.55, 0.62 + r() * 0.1) : [C(0.09, 0.35, 0.86), C(0.07, 0.4, 0.82), C(0.11, 0.3, 0.88), C(0.08, 0.25, 0.9), C(0.1, 0.45, 0.8)][Math.floor(r() * 5)];
       const glassTint = () => gold ? C(0.11, 0.6, 0.7) : [C(0.48, 0.5, 0.75), C(0.5, 0.45, 0.78), C(0.46, 0.5, 0.72)][Math.floor(r() * 3)];
-      const roofC = () => gold ? C(0.11, 0.45, 0.42 + r() * 0.12) : C(0.09, 0.2, 0.6375 + r() * 0.085);   // (15 % darker, owner 10-10)
+      const roofC = () => gold ? C(0.11, 0.45, 0.42 + r() * 0.12) : C(0.09, 0.2, 0.6375 + r() * 0.085);   // (15 % darker
       // sci-fi details (owner: "the building themselves can be a little more scifi"): glowing amber edge strips on the
       // towers, a halo ring and glass cap on round towers, lit pads on stepped ones, glass habitat domes on some low
       // roofs -- chosen by a hash of the block, no random draws, so every building stays where it was
@@ -389,10 +395,10 @@ export class BoardTiles {
           { const keep = B.roof; if (domed || solarRoof) B.roof = []; roofStuff(hgt, fw * 0.6, fd * 0.8, false); B.roof = keep; }   // (a dome or panels: the clutter's draws, not its boxes)
         } else {
           const style = r(), glassy = r() < 0.35;
-          // [owner 10-17] the dense late-game city mixes in the older towers (stepped setbacks, plain slabs and glass rounds, twin
+          // the dense late-game city mixes in the older towers (stepped setbacks, plain slabs and glass rounds, twin
           // towers, Art Deco crowns) and a more uneven skyline; sfT = this tower's sci-fi details
           const old = dense > 0 && hss(gx, gy, 21) < 0.35 * dense, os = hss(gx, gy, 22), sfT = SF && !old;
-          // (owner 11-01: the standard late-game towers were "a little too tall and thin", then "a little taller" again: 90 % of the
+          // (the standard late-game towers were "a little too tall and thin", then "a little taller" again: 90 % of the
           // height, a milder jitter, capped at 0.82)
           if (dense > 0) hgt = Math.min(0.82, hgt * 0.9 * (1 + dense * (hss(gx, gy, 24) - 0.5) * 0.5));
           const pod = 0.035 + r() * 0.03;
@@ -880,6 +886,26 @@ export class BoardTiles {
   // colour tints. Each part is welded (seams, cone apex, icosahedron faces)
   // before its normals are computed, so crowns shade smooth, not faceted. Foliage and trunks are separate instanced
   // layers so trunks keep their own brown.
+  // the holiday trees' extra parts, on the conifer's own five tiers: snow on the part of each that shows (the next tier covers its upper half), 15 lights in a spiral down
+  // the skirts and a star. Two more draws for all forests together (batcher.js: one geometry, one material each)
+  festiveKit() {
+    if (this._festKit) return this._festKit;
+    const tint = (g, c) => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv'); const n = q.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3); q.setAttribute('color', new THREE.BufferAttribute(a, 3)); return q; };
+    const caps = [], dots = [], col = [0xff3b30, 0xffc93c, 0x46d369, 0x4aa8ff, 0xffffff].map((x) => new THREE.Color(x));
+    for (let k = 0; k < 5; k++) {
+      const rr = 0.082 * (1 - k * 0.16), hh = 0.1 - k * 0.008, y = 0.07 + k * 0.047, f0 = 0.2, f1 = k === 4 ? 0.98 : 0.6;
+      const at = (f) => rr * (1 - f) * 1.07 + 0.0025, c = new THREE.CylinderGeometry(at(f1), at(f0), hh * (f1 - f0), 14, 1, true).translate(0, y + hh * (f0 + f1) / 2, 0), P = c.attributes.position;
+      for (let i = 0; i < P.count; i++) if (P.getY(i) < y + hh * f0 + 0.004) {          // (the lower edge uneven, lying on the slope)
+        const a = Math.round(Math.atan2(P.getZ(i), P.getX(i)) * 14 / 6.2832), f = f0 - 0.1 + 0.3 * vhash((a + 14) % 14, k, 3), d = at(f) / Math.hypot(P.getX(i), P.getZ(i)); P.setXYZ(i, P.getX(i) * d, y + hh * f, P.getZ(i) * d); }
+      caps.push(c);
+      for (let i = 0; i < 3; i++) { const a = k * 2.2 + i * 2.094, d = rr * 0.98; dots.push(tint(new THREE.OctahedronGeometry(0.0095, 0).translate(Math.cos(a) * d, y + 0.004, Math.sin(a) * d), col[(k + i * 2) % 5])); }
+    }
+    const st = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? 0.012 : 0.029; i ? st.lineTo(Math.cos(a) * d, Math.sin(a) * d) : st.moveTo(Math.cos(a) * d, Math.sin(a) * d); }
+    const star = (ry) => tint(new THREE.ExtrudeGeometry(st, { depth: 0.005, bevelEnabled: false }).translate(0, 0, -0.0025).rotateY(ry).translate(0, 0.35, 0), new THREE.Color(0xffd23f));
+    dots.push(star(0), star(Math.PI / 2));
+    const strip = (g) => { g.deleteAttribute('normal'); return g; }, snow = mergeGeometries(caps.map((g) => { const q = g.toNonIndexed(); q.deleteAttribute('uv'); return q; })); snow.computeVertexNormals();
+    return this._festKit = { snow, lights: mergeGeometries(dots.map(strip)), snowMat: new THREE.MeshStandardMaterial({ color: 0xf3f8ff, roughness: 0.8, side: THREE.DoubleSide }), lightMat: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }) };
+  }
   treeKit() {
     if (this._treeKit) return this._treeKit;
     const merge = (parts) => mergeGeometries(parts.map((p) => {

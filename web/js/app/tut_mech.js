@@ -41,7 +41,7 @@ const convNote = (k, title, body) => {
   return [{ title, body: body + (tog ? `<p>${tt('m.conv.where', { btn: `<b>${esc(tog.textContent.trim())}</b>` })}</p>` : ''),
     target: anyOf(`#turnacts [data-k="${k}"]`, `#turnbox [data-k="${k}"]`, '#btn-acts', '#actions-toggle') }];
 };
-// the milestones -- and right after the first milestone tip, the awards: how they differ (owner)
+// the milestones -- and right after the first milestone tip, the awards: how they differ
 // (the side panel scrolled to show the block whole -- a panel, never the camera; phones: the drawer stays shut, the chip is pointed at)
 const inView = (sel) => () => { const e = $(sel); if (e && !phone() && rectOf(e)) e.scrollIntoView({ block: 'nearest' }); };
 const msNote = () => ({ title: tt('m.msaw.title'), body: tt(phone() ? 'm.msaw.bodyPhone' : 'm.msaw.body'), target: anyOf('#ms-blk', '#turnsp .drawerlink'), onShow: inView('#ms-blk') });
@@ -158,6 +158,26 @@ export const MECHS = [
     notes: (c) => [{ title: tt('m.energy.title'), body: tt('m.energy.body'), target: resEl(c, 4) }] },
   { id: 'attacked', prio: 55, test: (c) => c.v.last.kind === D.ACTION && c.v.last.player !== c.human && c.pm && (c.db.get(c.v.last.card)?.rmv?.length || c.db.get(c.v.last.card)?.atk?.length) && (c.me.res.some((x, r) => x < c.pm.res[r]) || c.me.prod.some((x, r) => x < c.pm.prod[r])) && c.v.stage === 2 && c.v.gen === c.prev.gen,
     notes: (c) => [{ title: tt('m.attacked.title'), body: c.v.last.card >= 0 ? tt('m.attacked.body', { card: `<b>${esc(c.db.lname(c.v.last.card))}</b>` }) : tt('m.attacked.bodyNoCard'), target: () => $(`${pb(c)} .res`) }] },
+
+  // ---- the essentials: your corporation, given rather than chosen
+  { id: 'beginnerCorp', prio: 60, test: (c) => c.v.stage === 2 && c.db.name(c.me.corp) === 'Beginner Corporation',
+    notes: (c) => [{ title: tt('m.beginner.title'), body: tt('m.beginner.body'), target: () => $(`${pb(c)}`) }] },
+  // ---- Colonies (the colonies tutorial; any game with Colonies)
+  { id: 'colIntro', live: true, dom: true, prio: 45, test: (c) => !!c.v.col && myAction(c) && !!$('#col-blk:not(.hidden)'),
+    notes: () => [{ title: tt('m.colIntro.title'), body: tt('m.colIntro.body'), target: '#col-blk' }] },
+  { id: 'colInactive', live: true, dom: true, prio: 34, test: (c) => !!c.v.col && myAction(c) && !!$('#cols .colt.off'),
+    notes: () => [{ title: tt('m.colInactive.title'), body: tt('m.colInactive.body'), target: () => $('#cols .colt.off') }] },
+  { id: 'colTrade', live: true, dom: true, prio: 44, test: (c) => !!c.v.col && myAction(c) && !!document.querySelector('#cols button[data-k^="trade:"]'),
+    notes: () => [{ title: tt('m.colTrade.title'), body: tt('m.colTrade.body'), target: () => document.querySelector('#cols button[data-k^="trade:"]') }] },
+  { id: 'colBuild', live: true, dom: true, prio: 43, test: (c) => !!c.v.col && myAction(c) && !!document.querySelector('#cols button[data-k^="bcol:"]'),
+    notes: () => [{ title: tt('m.colBuild.title'), body: tt('m.colBuild.body'), target: () => document.querySelector('#cols button[data-k^="bcol:"]') }] },
+  { id: 'colTrack', prio: 36, test: (c) => !!c.v.col && !!c.prev?.col && c.v.gen > (c.prev.gen || 0) && c.v.gen >= 2,
+    notes: () => [{ title: tt('m.colTrack.title'), body: tt('m.colTrack.body'), target: () => $('#cols .ctrack') }] },
+  { id: 'colBonus', live: true, prio: 86, test: (c) => !!c.v.col && (c.app.legal || []).length > 0 && c.app.legal.every((a) => a.k === AK.COL_BONUS) && c.v.pending.player === c.human,
+    notes: () => [{ title: tt('m.colBonus.title'), body: tt('m.colBonus.body'), target: () => $('#modal .box') || $('#col-blk') }] },
+  { id: 'colBuilt', prio: 35, test: (c) => !!c.v.col && !!c.prev?.col && c.v.col.tiles.some((x, i) => x.owners.length > (c.prev.col.tiles[i]?.owners.length || 0)),
+    notes: (c) => { const i = c.v.col.tiles.findIndex((x, k) => x.owners.length > (c.prev.col.tiles[k]?.owners.length || 0)), tl = c.v.col.tiles[i]; const o = tl.owners[tl.owners.length - 1];
+      return [{ title: tt('m.colBuilt.title'), body: tt('m.colBuilt.body', { who: who(c, o), tile: esc(tl.name) }), target: () => document.querySelectorAll('#cols .colt')[i] || $('#col-blk') }]; } },
 
   // ---- the generation's cycle
   // (the end of a generation -- 'production' -- is tutorial.js genHold: before the production phase plays out, the game held)

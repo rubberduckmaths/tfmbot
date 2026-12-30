@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Persidangan Olympus",
-  "desc": "Apabila anda memainkan tag sains, termasuk yang ini, sama ada tambah satu sumber sains pada kad ini, atau keluarkan satu sumber sains daripada kad ini untuk mencabut sekeping kad."
+  "effects": [
+   "Apabila anda memainkan tag sains, termasuk yang ini, sama ada tambah satu sumber sains pada kad ini, atau keluarkan satu sumber sains daripada kad ini untuk mencabut sekeping kad."
+  ]
  },
  "Physics Complex": {
   "name": "Kompleks Fizik",
@@ -335,8 +337,7 @@
   "desc": "Tingkatkan pengeluaran M€ anda 1 tahap bagi setiap tag angkasa yang dimiliki oleh LAWAN anda."
  },
  "Trans-Neptune Probe": {
-  "name": "Kuar Trans-Neptun",
-  "desc": "Kuar angkasa lepas: bernilai 1 MK."
+  "name": "Kuar Trans-Neptun"
  },
  "Tropical Resort": {
   "name": "Resort Tropika",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Burung",
-  "desc": "Kurangkan pengeluaran tumbuhan mana-mana pemain 2 tahap. 1 MK bagi setiap haiwan pada kad ini.",
+  "desc": "Kurangkan pengeluaran tumbuhan mana-mana pemain 2 tahap.",
   "actions": [
    "Tambah seekor haiwan pada kad ini."
   ],

@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Hội nghị Olympus",
-  "desc": "Khi bạn chơi một biểu tượng khoa học, tính cả thẻ này, hãy thêm một tài nguyên khoa học vào thẻ này, hoặc lấy một tài nguyên khoa học khỏi thẻ này để rút một thẻ."
+  "effects": [
+   "Khi bạn chơi một biểu tượng khoa học, tính cả thẻ này, hãy thêm một tài nguyên khoa học vào thẻ này, hoặc lấy một tài nguyên khoa học khỏi thẻ này để rút một thẻ."
+  ]
  },
  "Physics Complex": {
   "name": "Tổ hợp vật lý",
@@ -335,8 +337,7 @@
   "desc": "Tăng sản lượng M€ của bạn 1 bậc cho mỗi biểu tượng không gian mà ĐỐI THỦ có."
  },
  "Trans-Neptune Probe": {
-  "name": "Tàu thăm dò ngoài Sao Hải Vương",
-  "desc": "Một tàu thăm dò không gian sâu: trị giá 1 điểm."
+  "name": "Tàu thăm dò ngoài Sao Hải Vương"
  },
  "Tropical Resort": {
   "name": "Khu nghỉ dưỡng nhiệt đới",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Chim",
-  "desc": "Giảm sản lượng thực vật của bất kỳ người chơi nào 2 bậc. 1 điểm cho mỗi động vật trên thẻ này.",
+  "desc": "Giảm sản lượng thực vật của bất kỳ người chơi nào 2 bậc.",
   "actions": [
    "Thêm một động vật vào thẻ này."
   ],

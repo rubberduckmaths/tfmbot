@@ -257,7 +257,7 @@ export class ReplayDecisions {
     if (!m.classList.contains('rp-dec')) return;
     const top = $('#top')?.getBoundingClientRect().bottom || 0, bar = this.bar?.getBoundingClientRect();
     // (the annotation markers stack above the bar: the dialog stops above them too)
-    const edge = Math.min(bar?.top ?? innerHeight, ...[...(this.bar?.querySelectorAll('.rpann') || [])].map((e) => e.getBoundingClientRect().top));
+    const edge = Math.min(bar?.top ?? innerHeight, ...[...(this.bar?.querySelectorAll('.rpann, .rpold') || [])].map((e) => e.getBoundingClientRect().top));
     m.style.top = `${Math.round(top)}px`;
     m.style.bottom = bar?.height ? `${Math.max(0, Math.round(innerHeight - edge + 4))}px` : '';
   }

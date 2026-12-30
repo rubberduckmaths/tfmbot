@@ -3,7 +3,7 @@
 import { has as tHas, t, tj } from '../i18n.js';
 import { cardDesc, cardName, cardOrTitles } from '../cards/cards.js';
 import { $, h, esc } from '../dom.js';
-import { AK, D } from '../protocol.js';
+import { AK, D, COLONY_NAMES } from '../protocol.js';
 import { PCOL, cresName, report, resName, spName } from './shared.js';
 import { asset } from '../assets.js';
 
@@ -97,7 +97,7 @@ export class AppFlows {
     // ('stage', right after the move's own hex): a card's next ocean (Giant Ice Asteroid: 2 of 3, 3 of 3), a bonus ocean
     // (the 0 °C step, the Hellas pole hex's paid ocean, both in one move). Every legal set, any hex first (a player: the old
     // list had only some sets, and some hexes only ever as a second ocean)
-    const dims = ['space', 'stage', 'or', 'ai', 'spend', 'var', 'buy', 'atp', 'atc', 'steal', 'rtc', 'rtc2', 'rfc', 'pt', 'pss', 'free', 'burn', 'pay'];
+    const dims = ['tile', 'mup', 'mdown', 'tpay', 'steps', 'card', 'space', 'stage', 'or', 'ai', 'spend', 'var', 'buy', 'atp', 'atc', 'steal', 'rtc', 'rtc2', 'rfc', 'pt', 'pss', 'free', 'burn', 'disc', 'pay'];   // (tile .. steps, card: [Colonies]; disc: the card a play discards -- Sponsored Academies, one play per other card in hand; it went to the first)
     for (const d of dims) {
       // (a claim, an award, a sale, Pass / End turn place nothing: no need to ask)
       if (d === 'stage') {
@@ -159,14 +159,15 @@ export class AppFlows {
       }
       // a choice the card offers that has only ONE legal answer here (the only card to put the animal on, one branch of
       // an either/or left) is still shown, as a one-button confirmation, never applied silently (a player; hard rule)
-      if (vals.size === 1 && !f['ok_' + d] && ((d === 'rtc' || d === 'rtc2') ? JSON.parse([...vals.keys()][0]) != null
+      // ([AUDIT1] a card play's colony too -- the tile Aridor adds, Ice Moon Colony's colony: with one tile left it went in unasked)
+      if (vals.size === 1 && !f['ok_' + d] && ((d === 'rtc' || d === 'rtc2' || d === 'disc' || (d === 'tile' && L[f.cands[0]].k === AK.PLAY)) ? JSON.parse([...vals.keys()][0]) != null
         : d === 'or' && L[f.cands[0]].card != null && cardOrTitles(this.db.get(L[f.cands[0]].card))?.length > 1)) {
         f['ok_' + d] = true;
         let ask = true; try { ask = localStorage.getItem('confirm1') !== '0'; } catch {}
         if (ask) return this.choiceModal(d, vals);
         // the setting is off: apply it, but say what was chosen (a player: make it visible)
         const a0 = L[f.cands[0]], cd = a0.card != null ? this.db.get(a0.card) : null, v0 = JSON.parse([...vals.keys()][0]);
-        const what = d === 'or' ? cardOrTitles(cd)?.[v0] : `→ ${this.db.lname(v0)}`;
+        const what = d === 'or' ? cardOrTitles(cd)?.[v0] : d === 'disc' ? t('choice.discard', { card: this.db.lname(v0[0]) }) : d === 'tile' ? `→ ${COLONY_NAMES[v0] || '?'}` : `→ ${this.db.lname(v0)}`;
         if (what) this.toast(`${cd ? cardName(cd) + ': ' : ''}${what}`);
       }
       if (vals.size <= 1 && !(f.auto && d === 'space' && JSON.parse([...vals.keys()][0]) != null)) continue;
@@ -360,7 +361,7 @@ export class AppFlows {
       const sv0 = me0?.steelv ?? 2, tv0 = me0?.tiv ?? 3;
       const other = (o0.steel > 0 && mc0 >= o0.mc + sv0) || (o0.ti > 0 && mc0 >= o0.mc + tv0) || (o0.mc >= sv0 && (hv0.steel || 0) > (o0.steel || 0)) || (o0.mc >= tv0 && (hv0.ti || 0) > (o0.ti || 0));
       if (opts.length === 1 && po.cost > 0 && other) report('pay-single-option', `${this.db.name(a.card)}: one way to pay with ${me0.res[0]} M€ / ${hv0.steel || 0} steel / ${hv0.ti || 0} ti`, { po, k: a.k, pay: a.pay, idx, snapshot: this.snapB64() });
-      // the one way to pay spends metal, heat or card resources: said in a note, not asked (owner, 10-05: a player
+      // the one way to pay spends metal, heat or card resources: said in a note, not asked (a player
       // missed the choice for Nitrogen-Rich Asteroid -- 7 titanium was the only way with 2 M€)
       const o1 = opts[0];
       if (opts.length === 1 && (o1.steel || o1.ti || o1.heat || o1.k)) {

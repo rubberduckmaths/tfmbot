@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Konferencja na Olympusie",
-  "desc": "Gdy zagrywasz symbol nauki, łącznie z tym, dodaj znacznik nauki do tej karty albo usuń z niej znacznik nauki, aby dobrać kartę."
+  "effects": [
+   "Gdy zagrywasz symbol nauki, łącznie z tym, dodaj znacznik nauki do tej karty albo usuń z niej znacznik nauki, aby dobrać kartę."
+  ]
  },
  "Physics Complex": {
   "name": "Kompleks fizyczny",
@@ -335,8 +337,7 @@
   "desc": "Zwiększ swoją produkcję M€ o 1 za każdy symbol kosmosu twoich PRZECIWNIKÓW."
  },
  "Trans-Neptune Probe": {
-  "name": "Sonda transneptunowa",
-  "desc": "Sonda dalekiego zasięgu: warta 1 PZ."
+  "name": "Sonda transneptunowa"
  },
  "Tropical Resort": {
   "name": "Kurort tropikalny",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Ptaki",
-  "desc": "Zmniejsz dowolną produkcję roślin o 2. 1 PZ za każde zwierzę na tej karcie.",
+  "desc": "Zmniejsz dowolną produkcję roślin o 2.",
   "actions": [
    "Dodaj zwierzę do tej karty."
   ],

@@ -1,4 +1,4 @@
-// keynav.js -- playing with the keyboard, and names for screen readers (owner 10-24).
+// keynav.js -- playing with the keyboard, and names for screen readers.
 //
 // Each row of the game is ONE Tab stop (a roving tabindex): your hand, the action bars above it (card actions, standard
 // projects, milestones, the turn buttons), the side panel's lists, and each player's board (its header, resources and
@@ -15,7 +15,7 @@ import { cardName } from '../cards/cards.js';
 const STACK = ['#hand', '#turnctl .ctl', '#turnms', '#turnsp', '#turnacts'];
 // the side panel's lists: rows too (Tab reaches each), not part of the Up / Down stack
 // (#tableau: a player's played cards, while it is open)
-const SIDE = ['#turnbox .row', '#sps', '#blues', '#mss', '#aws', '#tableau'];
+const SIDE = ['#turnbox .row', '#sps', '#cols', '#blues', '#mss', '#aws', '#tableau'];
 const FIXED = [...STACK, ...SIDE];
 const PB = '#players > .pb';
 const PB_ITEMS = ':scope > .hd, .res > .rc, .tags > .tg:not(.zero), .foot > .fc, .foot .pile';
@@ -27,7 +27,7 @@ const allRows = () => [...FIXED.map((s) => document.querySelector(s)).filter(Boo
 const keyOf = (row) => (isPb(row) ? 'pb' + row.dataset.p : FIXED.find((s) => document.querySelector(s) === row));
 const rowByKey = (k) => (k?.startsWith('pb') ? document.querySelector(`${PB}[data-p="${k.slice(2)}"]`) : k ? document.querySelector(k) : null);
 const rowOf = (el) => allRows().find((r) => r.contains(el)) || null;
-const typing = (e) => e.target?.closest?.('input, textarea, select, [contenteditable="true"], #modal, #zoom, #feedback, #menu, #kb-board');
+const typing = (e) => e.target?.closest?.('input, textarea, select, [contenteditable="true"], #modal, #zoom, #feedback, #menu, #kb-board, #title, #gamemenu');
 const flat = (s) => (s || '').replace(/\n+/g, '. ').replace(/\s+/g, ' ').trim();
 
 export function installKeyNav(app) {
@@ -266,9 +266,10 @@ export function installKeyNav(app) {
   });
 
   // ---- dialogs: the focus goes in when one opens (from the keyboard), Tab stays inside, and comes back when it closes
-  const DIALOGS = ['#zoom', '#modal'];                     // (top first: a card can be opened over a dialog)
+  const DIALOGS = ['#title', '#gamemenu', '#zoom', '#modal'];   // (top first: a card can be opened over a dialog; the title / game menu over all)
   const PANELS = ['#tableau', '#help', '#log', '#menu', '#feedback'];
-  const shown = (el) => el && !el.classList.contains('hidden') && el.offsetParent !== null;
+  // (a position: fixed element -- the title, the game menu -- has no offsetParent: its own box says it is shown)
+  const shown = (el) => el && !el.classList.contains('hidden') && (el.offsetParent !== null || (getComputedStyle(el).position === 'fixed' && el.getClientRects().length > 0));
   const openDialog = () => DIALOGS.map((s) => document.querySelector(s)).find(shown) || null;
   const focusables = (root) => [...root.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), .card[role="button"]')]
     .filter((e) => !e.disabled && e.offsetParent !== null);

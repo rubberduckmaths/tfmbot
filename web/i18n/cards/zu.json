@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Ingqungquthela ye-Olympus",
-  "desc": "Uma udlala uphawu lwesayensi, kuhlanganise nalolu, engeza insiza yesayensi kuleli khadi, noma susa insiza yesayensi kuleli khadi ukuze udwebe ikhadi."
+  "effects": [
+   "Uma udlala uphawu lwesayensi, kuhlanganise nalolu, engeza insiza yesayensi kuleli khadi, noma susa insiza yesayensi kuleli khadi ukuze udwebe ikhadi."
+  ]
  },
  "Physics Complex": {
   "name": "Isakhiwo Sefiziksi",
@@ -335,8 +337,7 @@
   "desc": "Khulisa ukukhiqiza kwakho kwe-M€ ngo-1 ngophawu ngalunye lomkhathi ABAPHIKISI bakho abanalo."
  },
  "Trans-Neptune Probe": {
-  "name": "Umkhumbi Wokuhlola Ongale kwe-Neptune",
-  "desc": "Umkhumbi wokuhlola womkhathi okude: ubiza iphuzu elingu-1."
+  "name": "Umkhumbi Wokuhlola Ongale kwe-Neptune"
  },
  "Tropical Resort": {
   "name": "Indawo Yokungcebeleka Yasezindaweni Ezishisayo",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Izinyoni",
-  "desc": "Nciphisa ukukhiqiza kwezitshalo kwanoma ubani ngo-2. Iphuzu elingu-1 ngesilwane ngasinye kuleli khadi.",
+  "desc": "Nciphisa ukukhiqiza kwezitshalo kwanoma ubani ngo-2.",
   "actions": [
    "Engeza isilwane kuleli khadi."
   ],

@@ -20,11 +20,12 @@ export class Audio {
   }
 
   // must be called from a user gesture
-  unlock() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+  // made: a context that already runs (autoStart)
+  unlock(made = null) {
+    if (this.ctx) { if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') this.ctx.resume()?.catch?.(() => {}); return; }   // (Safari: no sound device just now, or a call took it: the next click tries again)
     const C = window.AudioContext || window.webkitAudioContext;
     if (!C) return;
-    const ctx = this.ctx = new C();
+    const ctx = this.ctx = made || new C(); this.unlockedAt = performance.now();
     this.master = ctx.createGain(); this.master.gain.value = 0.9; this.master.connect(ctx.destination);
     this.comp = ctx.createDynamicsCompressor(); this.comp.threshold.value = -18; this.comp.connect(this.master);
     this.sfx = ctx.createGain(); this.sfx.gain.value = this.sfxVol; this.sfx.connect(this.comp);
@@ -39,8 +40,28 @@ export class Audio {
     this.noiseBuf = this.makeNoise();
     this.rec = new RecordedTrack(ctx, this.comp, (name, failed) => this.music.ended(name, failed));
     this.music = new MusicPlayer(TRACKS, this.rec);
+    try { const p = JSON.parse(sessionStorage.getItem('tfmweb.piece') || 'null'); sessionStorage.removeItem('tfmweb.piece'); if (p && Date.now() - p.ts < 60000) this.music.goOn(p.name, p.at); } catch {}
     if (this.musicOn) this.startMusic();
   }
+
+  // music without a click where the browser allows it (a site often played on, or opened from another page of ours): a
+  // context that is not let run is closed again, and the first click makes its own as before
+  async autoStart() {
+    if (!this.musicOn || this.ctx || this._auto) return;
+    this._auto = true;
+    try {
+      // (not while the game loads: its files and its first pictures come first)
+      for (let b; (b = document.getElementById('boot')) && !b.classList.contains('gone');) await new Promise((r) => setTimeout(r, 200));
+      if (this.ctx || !this.musicOn) return;
+      if (navigator.getAutoplayPolicy && navigator.getAutoplayPolicy('audiocontext') !== 'allowed') return;
+      const C = window.AudioContext || window.webkitAudioContext, c = new C();
+      if (c.state !== 'running') await new Promise((r) => { c.onstatechange = r; setTimeout(r, 600); });
+      c.onstatechange = null;
+      if (c.state === 'running' && !this.ctx && this.musicOn) this.unlock(c); else c.close?.().catch(() => {});
+    } catch {} finally { this._auto = false; }
+  }
+  // the piece and where it is, for the next page of this tab (the tutorial, a table, back to the menu): it goes on from there
+  remember() { try { const p = this.musicRunning && this.rec?.place(); if (p) sessionStorage.setItem('tfmweb.piece', JSON.stringify({ ...p, ts: Date.now() })); else sessionStorage.removeItem('tfmweb.piece'); } catch {} }
 
   impulse(sec, decay) {
     const ctx = this.ctx, len = Math.floor(ctx.sampleRate * sec);

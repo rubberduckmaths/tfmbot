@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Àpérò Olympus",
-  "desc": "Nígbà tí o bá gbé àmì sáyẹ́ǹsì kalẹ̀, pẹ̀lú èyí, yálà fi orísun sáyẹ́ǹsì kún káàdì yìí, tàbí yọ orísun sáyẹ́ǹsì kúrò lórí káàdì yìí láti fa káàdì kan."
+  "effects": [
+   "Nígbà tí o bá gbé àmì sáyẹ́ǹsì kalẹ̀, pẹ̀lú èyí, yálà fi orísun sáyẹ́ǹsì kún káàdì yìí, tàbí yọ orísun sáyẹ́ǹsì kúrò lórí káàdì yìí láti fa káàdì kan."
+  ]
  },
  "Physics Complex": {
   "name": "Ibùdó Físíìsì",
@@ -335,8 +337,7 @@
   "desc": "Mú ìpèsè M€ rẹ pọ̀ sí i ní ìgbésẹ̀ 1 fún àmì òfuurufú kọ̀ọ̀kan tí ÀWỌN ALÁTAKÒ rẹ ní."
  },
  "Trans-Neptune Probe": {
-  "name": "Ọkọ̀ Ìwádìí Rékọjá Neptune",
-  "desc": "Ọkọ̀ ìwádìí òfuurufú jíjìn: ó tó máàkì 1."
+  "name": "Ọkọ̀ Ìwádìí Rékọjá Neptune"
  },
  "Tropical Resort": {
   "name": "Ibi Ìgbafẹ́ Ilẹ̀ Olóoru",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Ẹyẹ",
-  "desc": "Dín ìpèsè ewéko olùṣeré èyíkéyìí kù ní ìgbésẹ̀ 2. Máàkì 1 fún ẹranko kọ̀ọ̀kan lórí káàdì yìí.",
+  "desc": "Dín ìpèsè ewéko olùṣeré èyíkéyìí kù ní ìgbésẹ̀ 2.",
   "actions": [
    "Fi ẹranko kan kún káàdì yìí."
   ],

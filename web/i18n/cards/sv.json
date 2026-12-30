@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olympuskonferensen",
-  "desc": "När du spelar en forskningstagg, inklusive denna, lägger du antingen en forskningsresurs på detta kort, eller tar bort en forskningsresurs från detta kort för att dra ett kort."
+  "effects": [
+   "När du spelar en forskningstagg, inklusive denna, lägger du antingen en forskningsresurs på detta kort, eller tar bort en forskningsresurs från detta kort för att dra ett kort."
+  ]
  },
  "Physics Complex": {
   "name": "Fysikkomplex",
@@ -335,8 +337,7 @@
   "desc": "Öka din M€-produktion 1 steg för varje rymdtagg dina MOTSTÅNDARE har."
  },
  "Trans-Neptune Probe": {
-  "name": "Trans-Neptunus-sond",
-  "desc": "En rymdsond för djuprymden: värd 1 VP."
+  "name": "Trans-Neptunus-sond"
  },
  "Tropical Resort": {
   "name": "Tropisk resort",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Fåglar",
-  "desc": "Sänk valfri spelares växtproduktion 2 steg. 1 VP per djur på detta kort.",
+  "desc": "Sänk valfri spelares växtproduktion 2 steg.",
   "actions": [
    "Lägg ett djur på detta kort."
   ],

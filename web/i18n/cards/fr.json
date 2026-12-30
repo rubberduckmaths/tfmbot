@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Conférence Olympus",
-  "desc": "Quand vous jouez un symbole Science, y compris celui-ci, ajoutez une ressource Science sur cette carte, ou retirez-en une pour piocher une carte."
+  "effects": [
+   "Quand vous jouez un symbole Science, y compris celui-ci, ajoutez une ressource Science sur cette carte, ou retirez-en une pour piocher une carte."
+  ]
  },
  "Physics Complex": {
   "name": "Complexe de Physique",
@@ -335,8 +337,7 @@
   "desc": "Augmentez votre production de M€ de 1 par symbole Espace que possèdent vos ADVERSAIRES."
  },
  "Trans-Neptune Probe": {
-  "name": "Sonde Transneptunienne",
-  "desc": "Une sonde spatiale lointaine : vaut 1 PV."
+  "name": "Sonde Transneptunienne"
  },
  "Tropical Resort": {
   "name": "Station Tropicale",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Oiseaux",
-  "desc": "Réduisez de 2 la production de plantes d'un joueur. 1 PV par animal sur cette carte.",
+  "desc": "Réduisez de 2 la production de plantes d'un joueur.",
   "actions": [
    "Ajoutez un animal sur cette carte."
   ],

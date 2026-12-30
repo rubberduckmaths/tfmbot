@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Konferenca Olimp",
-  "desc": "Ko odigraš oznako znanosti, vključno s to, bodisi dodaj znanstveni vir na to karto bodisi z nje odstrani znanstveni vir, da vlečeš karto."
+  "effects": [
+   "Ko odigraš oznako znanosti, vključno s to, bodisi dodaj znanstveni vir na to karto bodisi z nje odstrani znanstveni vir, da vlečeš karto."
+  ]
  },
  "Physics Complex": {
   "name": "Fizikalni kompleks",
@@ -335,8 +337,7 @@
   "desc": "Povečaj svojo proizvodnjo M€ za 1 stopnjo za vsako oznako vesolja, ki jo imajo tvoji NASPROTNIKI."
  },
  "Trans-Neptune Probe": {
-  "name": "Sonda onkraj Neptuna",
-  "desc": "Sonda za globoko vesolje: vredna 1 ZT."
+  "name": "Sonda onkraj Neptuna"
  },
  "Tropical Resort": {
   "name": "Tropsko letovišče",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Ptice",
-  "desc": "Zmanjšaj proizvodnjo rastlin kateregakoli igralca za 2 stopnji. 1 ZT za vsako žival na tej karti.",
+  "desc": "Zmanjšaj proizvodnjo rastlin kateregakoli igralca za 2 stopnji.",
   "actions": [
    "Dodaj žival na to karto."
   ],

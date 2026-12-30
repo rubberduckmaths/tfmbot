@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Konference na Olympu",
-  "desc": "Zahrajete-li symbol vědy, včetně tohoto, buď položte zdroj vědy na tuto kartu, nebo z ní zdroj vědy odeberte a doberte kartu."
+  "effects": [
+   "Zahrajete-li symbol vědy, včetně tohoto, buď položte zdroj vědy na tuto kartu, nebo z ní zdroj vědy odeberte a doberte kartu."
+  ]
  },
  "Physics Complex": {
   "name": "Fyzikální komplex",
@@ -335,8 +337,7 @@
   "desc": "Zvyšte svou produkci M€ o 1 za každý symbol vesmíru, který mají vaši SOUPEŘI."
  },
  "Trans-Neptune Probe": {
-  "name": "Transneptunická sonda",
-  "desc": "Sonda do hlubokého vesmíru: má hodnotu 1 VB."
+  "name": "Transneptunická sonda"
  },
  "Tropical Resort": {
   "name": "Tropické letovisko",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Ptáci",
-  "desc": "Snižte produkci rostlin libovolného hráče o 2. 1 VB za každé zvíře na této kartě.",
+  "desc": "Snižte produkci rostlin libovolného hráče o 2.",
   "actions": [
    "Položte na tuto kartu zvíře."
   ],

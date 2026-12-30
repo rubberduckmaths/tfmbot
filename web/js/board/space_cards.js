@@ -973,8 +973,7 @@ export class SpaceCards {
     const hv = this.hv ||= { c: new THREE.Vector3(), n: new THREE.Vector3(), p: new THREE.Vector3(), q: new THREE.Vector3(), pl: new THREE.Plane(), g: new THREE.Sphere(new THREE.Vector3(), this.R) };
     return this.hoverSoletta(ray, hv) || this.hoverElevator(ray, hv);
   }
-  // the Space Elevator's base on the limb (owner 10-10: "should have a tooltip stating it's the space elevator, similar
-  // to soletta"): a cone round the tower, as wide as the deck at the ground, narrowing to the tether head
+  // the Space Elevator's base on the limb: a cone round the tower, as wide as the deck at the ground, narrowing to the tether head
   hoverElevator(ray, hv) {
     const E = this.T?.elevator, an = E?.anchor;
     if (!E || !E.shown || !an || E.k < 0.5) return null;

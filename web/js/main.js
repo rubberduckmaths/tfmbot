@@ -3,6 +3,7 @@
 import { initLang } from './i18n.js';
 import { boot, report } from './app/shared.js';
 import { App } from './app/app.js';
+import { syncSettings } from './app/settings_sync.js';
 
 performance.mark?.('tfm:main');                    // (the app's scripts fetched, parsed and run: app/perf.js)
 
@@ -20,4 +21,22 @@ addEventListener('unhandledrejection', (e) => { const r = e.reason && (e.reason.
 await initLang();
 performance.mark?.('tfm:lang');
 boot.start();
+// a multiplayer game (./?mp=<id>): the game runs on the server; its stand-in takes the worker's place (app/mp_client.js)
+const MP_ID = new URLSearchParams(location.search).get('mp');
+if (MP_ID && /^[A-Za-z0-9]{6,24}$/.test(MP_ID)) { const { MpWorker } = await import('./app/mp_client.js'); self.TFM_WORKER = new MpWorker(MP_ID); }
 window.app = new App();
+// a signed-in player's settings come from the account (app/settings_sync.js)
+syncSettings();
+// multiplayer from the menus: the title's lobby page (browser, friends, invitations, tables: app/lobby_view.js); a table
+// made by the in-game form opens there
+window.app.openLobby = () => window.app.titleScreen('lobby', window.app.titleFirstRun);
+window.app.mpCreateTable = async (opts) => {
+  try {
+    const me = await (await fetch('api/account/me', { credentials: 'same-origin' })).json();
+    if (!me.user) { location.href = './account'; return; }
+    const r = await fetch('api/mp/table', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf': me.csrf }, body: JSON.stringify(opts) });
+    const j = await r.json().catch(() => ({}));
+    if (j.id) { window.app.lobbyHash = '#t=' + j.id; window.app.titleScreen('lobby', window.app.titleFirstRun); }
+    else window.app.toast?.(j.error || 'The table could not be made.');
+  } catch { window.app.toast?.('No connection: try again.'); }
+};

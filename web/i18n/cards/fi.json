@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olympus-konferenssi",
-  "desc": "Kun pelaat tiede-tyypin, tämä mukaan lukien, joko lisää tälle kortille tiederesurssi tai poista tältä kortilta tiederesurssi ja nosta kortti."
+  "effects": [
+   "Kun pelaat tiede-tyypin, tämä mukaan lukien, joko lisää tälle kortille tiederesurssi tai poista tältä kortilta tiederesurssi ja nosta kortti."
+  ]
  },
  "Physics Complex": {
   "name": "Fysiikkakompleksi",
@@ -335,8 +337,7 @@
   "desc": "Nosta M€-tuotantoasi 1 askel jokaista VASTUSTAJIESI avaruustyyppiä kohden."
  },
  "Trans-Neptune Probe": {
-  "name": "Neptunuksen takainen luotain",
-  "desc": "Syväavaruusluotain: arvoltaan 1 VP."
+  "name": "Neptunuksen takainen luotain"
  },
  "Tropical Resort": {
   "name": "Trooppinen lomakeskus",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Linnut",
-  "desc": "Vähennä minkä tahansa pelaajan kasvintuotantoa 2 askelta. 1 VP jokaisesta tämän kortin eläimestä.",
+  "desc": "Vähennä minkä tahansa pelaajan kasvintuotantoa 2 askelta.",
   "actions": [
    "Lisää tälle kortille eläin."
   ],

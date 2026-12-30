@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olimpa konference",
-  "desc": "Kad izspēlē zinātnes birku, ieskaitot šo, vai nu pievieno zinātnes resursu šai kārtij, vai noņem zinātnes resursu no šīs kārts, lai izvilktu kārti."
+  "effects": [
+   "Kad izspēlē zinātnes birku, ieskaitot šo, vai nu pievieno zinātnes resursu šai kārtij, vai noņem zinātnes resursu no šīs kārts, lai izvilktu kārti."
+  ]
  },
  "Physics Complex": {
   "name": "Fizikas komplekss",
@@ -335,8 +337,7 @@
   "desc": "Palielini savu M€ ražošanu par 1 soli par katru PRETINIEKU kosmosa birku."
  },
  "Trans-Neptune Probe": {
-  "name": "Aizneptūna zonde",
-  "desc": "Tālā kosmosa zonde: vērta 1 UP."
+  "name": "Aizneptūna zonde"
  },
  "Tropical Resort": {
   "name": "Tropu kūrorts",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Putni",
-  "desc": "Samazini jebkura spēlētāja augu ražošanu par 2 soļiem. 1 UP par katru dzīvnieku uz šīs kārts.",
+  "desc": "Samazini jebkura spēlētāja augu ražošanu par 2 soļiem.",
   "actions": [
    "Pievieno dzīvnieku šai kārtij."
   ],

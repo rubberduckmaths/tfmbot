@@ -59,8 +59,7 @@ export class TileArt {
   // greenery's look: 0 pioneer lichen and moss (thin cold air), 1 shrubland and young woods, 2 lush forest
   // (the standard tileset -- Settings > Tiles, the default -- is always the grown forest: board.variedTiles off)
   get fstage() { const s = this.st; return !this.b.variedTiles ? 2 : s.oxy >= 9 && s.temp >= -10 ? 2 : s.oxy >= 4 ? 1 : 0; }
-  // (the standard tileset -- the default -- is always the late-game city, from its first one: owner 10-17 "just go to the late
-  // game cities from the start. Varied tiles is when we care to change the look" -- as its forests are always grown)
+  // (the standard tileset -- the default -- is always the late-game city, from its first one, as its forests are always grown)
   get grow() { const s = this.st; return !this.b.variedTiles ? 3 : Math.min(3, Math.floor(Math.max((s.gen - 1) / 3, this.prog * 3.6))); }
 
   setGlobals(temp, oxy, oceans) {

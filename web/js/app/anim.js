@@ -4,7 +4,7 @@ import { t, tj, tw } from '../i18n.js';
 import { CARD_RES_ICON, RES, cardEl, cardName } from '../cards/cards.js';
 import { asteroidStrike, deimosOrigin } from '../board/impact.js';
 import { $, h, esc } from '../dom.js';
-import { D, AK } from '../protocol.js';
+import { D, AK, SP_WGT } from '../protocol.js';
 import { SP } from './content.js';
 import { FAST, PCOL, PMARK_MS, REPLAY, cresName, dur, maName, pace, report, signed, sleep, spName } from './shared.js';
 import { asset } from '../assets.js';
@@ -13,7 +13,7 @@ const S234_ORDER_SINCE = '2026-10-11T02:23';
 
 // fly-bys (cards, moves, resources placed on cards) linger this much longer than their base timings
 const FLY_PACE = 1.35;
-// card-resource pop-ups (flyUse) run at two thirds of these times: they read as slow (owner, 10-06; a player)
+// card-resource pop-ups (flyUse) run at two thirds of these times: they read as slow 
 const CRES = 2 / 3;
 
 export class AppAnim {
@@ -104,10 +104,11 @@ export class AppAnim {
         fly(() => this.flyMove(who, asset('res/card.png'), this.db.lname(ac.card), t('log.faDraw', { who: esc(nm), card: esc(this.db.lname(ac.card)) })));
       else if (ac.k === AK.SP) {
         const icon = [asset('res/card.png'), asset('res/power.png'), asset('temperature.png'), asset('tiles/ocean.png'), asset('tiles/greenery.png'), asset('tiles/city.png')][ac.sp] || asset('tiles/special.png');
-        const corp = b.players[who].corp, firstCity = ac.free && corp >= 0;   // (Tharsis Republic's free first city)
-        if (firstCity) fly(() => this.flyMove(who, icon, this.db.lname(corp), t('log.firstCity', { who: esc(nm), card: esc(this.db.lname(corp)), extra: '' })));
+        const corp = b.players[who].corp, firstCity = ac.free && corp >= 0 && ac.sp < SP_WGT;   // (Tharsis Republic's free first city)
+        if (ac.sp >= SP_WGT) { const i = ac.sp - SP_WGT, L = t(`wgt.${i}`); fly(() => this.flyMove(who, [asset('temperature.png'), asset('oxygen.png'), asset('tiles/ocean.png'), asset('venus.png')][i], t('pb.wgt'), t('log.wgt', { who: esc(nm), what: esc(L), extra: '' }))); }
+        else if (firstCity) fly(() => this.flyMove(who, icon, this.db.lname(corp), t('log.firstCity', { who: esc(nm), card: esc(this.db.lname(corp)), extra: '' })));
         else fly(() => this.flyMove(who, icon, spName(ac.sp), esc(ac.sp === 0 ? t('toast.botSell', { who: nm, sp: spName(0), n: ac.disc.length }) : t('toast.botSp', { who: nm, sp: spName(ac.sp) }))));
-        this.audio.coin();
+        if (ac.sp < SP_WGT) this.audio.coin();
       }
       else if (ac.k === AK.PLANTS) fly(() => this.flyMove(who, asset('tiles/greenery.png'), bare('act.plants'), esc(t('toast.botPlants', { who: nm }))));
       else if (ac.k === AK.HEAT) fly(() => this.flyMove(who, asset('temperature.png'), bare('act.heat'), esc(t('toast.botHeat', { who: nm }))));
@@ -223,7 +224,7 @@ export class AppAnim {
     b.ms.forEach((m, i) => { if (m.owner >= 0 && a.ms[i].owner < 0 && !fliesFor(m.owner)) { this.toast(tw('toast.claimed', { who: this.pname(m.owner), ms: maName(m.name) }, this.isYou(m.owner, b)), PCOL[m.owner]); this.audio.fanfare(); wait = Math.max(wait, 1200); } });
     b.aw.forEach((w, i) => { if (w.funder >= 0 && a.aw[i].funder < 0 && !fliesFor(w.funder)) { this.toast(tw('toast.funded', { who: this.pname(w.funder), aw: maName(w.name) }, this.isYou(w.funder, b)), PCOL[w.funder]); this.audio.coin(); wait = Math.max(wait, 1000); } });
     // generation change: the production phase plays out AFTER the move that ended the generation (TFMBot's pass, its
-    // fly-by) has landed -- in order (owner); the tutorial explains it first, the game held (tutorial.js genHold)
+    // fly-by) has landed -- in order; the tutorial explains it first, the game held (tutorial.js genHold)
     if (b.gen !== a.gen) {
       if (flights.length) await Promise.all(flights);
       if (this.tut) await this.tut.genHold(a, b);
@@ -408,7 +409,7 @@ export class AppAnim {
         return;
       }
       if (sent || tray.dataset.out) return;
-      const placing = document.body.classList.contains('b2-placing') || document.body.classList.contains('placing');
+      const placing = document.body.classList.contains('b2-placing') || document.body.classList.contains('placing') || document.body.classList.contains('title-open');   // (title-open: the player's own menu over the game, 12-27)
       const cs = getComputedStyle(tray), r = tray.getBoundingClientRect();
       const top = r.width ? document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(40, r.height / 2)) : null;
       const covered = top && !tray.contains(top) && !top.closest?.('#modal');
@@ -417,7 +418,7 @@ export class AppAnim {
       if (bad >= 4) { sent = true; info(hidden ? 'hidden' : 'covered', { by: covered ? String(top.id || top.className || top.tagName).slice(0, 60) : '', vis: cs.visibility, op: cs.opacity }); }
     }, 500);
   }
-  // [owner 10-15] a card back from a player's board to the discard pile (Mars University's discard from TFMBot's hand)
+  // a card back from a player's board to the discard pile (Mars University's discard from TFMBot's hand)
   async flyDiscard(pid) {
     const deck = $('.deck')?.getBoundingClientRect() || { left: 40, top: 20, width: 20, height: 20 };
     const pr = $(`.pb[data-p="${pid}"]`)?.getBoundingClientRect() || { left: 60, top: innerHeight / 2, width: 0, height: 0 };
@@ -433,7 +434,7 @@ export class AppAnim {
     ], { duration: dur(900), easing: 'ease-in-out', fill: 'forwards' }).finished.then(() => el.remove());
     await sleep(900);
   }
-  // [owner 10-15] TFMBot's play set off its own Olympus Conference / Mars University (the engine chose for it: v.eng): one
+  // TFMBot's play set off its own Olympus Conference / Mars University (the engine chose for it: v.eng): one
   // after another, in the order they resolve -- the card's own draw, Olympus Conference's draw, then Mars University's
   // discard from the hand (a card back to the discard pile) and its draw -- not one tray of everything. True if it showed
   async showEngReveal(v) {
@@ -458,9 +459,22 @@ export class AppAnim {
     return true;
   }
   async showReveal(v) {
+    // cards that went into another player's hand in this move (Sponsored Academies' opponents, a colony owner's bonus at Pluto):
+    // the mover's own cards first, then each other player's -- backs flying to them, your own in your tray (never their faces)
+    { const R = v.reveal, oth = (d) => d >= 0 && d !== R.player;
+      if (R.cards.some(([, d]) => oth(d))) {
+        const own = R.cards.filter(([, d]) => !oth(d));
+        if (own.length) await this.showReveal({ ...v, reveal: { ...R, cards: own } });
+        for (const p of new Set(R.cards.map(([, d]) => d).filter(oth))) {
+          const cs = R.cards.filter(([, d]) => d === p);
+          if (p === v.human && cs.some(([c]) => c >= 0)) await this.showReveal({ ...v, eng: [], reveal: { player: p, pub: 0, src: R.src, cards: cs, trig: [] } });
+          else await this.flyBacks(cs.length, p);
+        }
+        return;
+      } }
     if (await this.showEngReveal(v)) return;
     const R = v.reveal, me = v.human, sc = R.src >= 0 ? R.src : v.last.card, src = sc >= 0 ? this.db.lname(sc) : '';
-    const visible = (dest) => R.pub || dest === me || R.player === me;   // you saw your own look-and-discard cards
+    const visible = (dest) => R.pub || dest === me || (R.player === me && v.last?.act?.k !== AK.TRADE);   // you saw your own look-and-discard cards (a trade's discards are the colony owners')
     const cards = R.cards;
     const nKept = cards.filter(([, d]) => d >= 0).length, nDisc = cards.length - nKept;
     const who = this.pname(R.player);
@@ -479,7 +493,7 @@ export class AppAnim {
     if (look && cards.length > +look[1]) {
       const extra = cards.length - +look[1];
       // two trays, one after the other, in the order they resolved: the trigger's draw ("Point Luna: TFMBot drew 1 card"),
-      // then the look and keep ("Business Contacts: looked at 4, kept 2") -- one tray of all five read as "3 of 4" (owner 10-16)
+      // then the look and keep ("Business Contacts: looked at 4, kept 2") -- one tray of all five read as "3 of 4"
       if (!R.stage) {
         const st = REPLAY == null ? '' : (this.replay?.r?.game?.started || this.replay?.r?.created || '');
         const trigFirst = !st || st >= S234_ORDER_SINCE;
@@ -500,7 +514,7 @@ export class AppAnim {
     if (R.title) title = R.title;                 // (showEngReveal's Mars University step)
     const srcNote = src && !R.pub && !R.noSrc && !(trg.length === 1 && trg[0][0] === sc);   // (not "Point Luna: … · Point Luna")
     // your drawn cards stay hidden in the hand (already drawn there: renderAll runs first) until each one has flown
-    // in from this tray (owner); renderHand keeps them hidden while they are in handArriving
+    // in from this tray; renderHand keeps them hidden while they are in handArriving
     const mine = cards.filter(([, d]) => d === me).map(([id]) => id);
     if (mine.length) { this.handArriving ||= new Set(); for (const id of mine) { this.handArriving.add(id); $(`#hand .card[data-id="${id}"]`)?.classList.add('arriving'); } }
     const tray = h('div', 'rvtray');
@@ -550,7 +564,7 @@ export class AppAnim {
       tray.dataset.out = '1';
       if (this.stickyTray === tray) this.stickyTray = null;
     const target = (dest, id) => {
-      // your card: into its own slot in the hand, at the hand card's size (owner); one scrolled out of view or not
+      // your card: into its own slot in the hand, at the hand card's size; one scrolled out of view or not
       // drawn yet: the bottom middle, as before
       if (dest === me) {
         const hr = $(`#hand .card[data-id="${id}"]`)?.getBoundingClientRect();

@@ -14,7 +14,8 @@
 // Under the grid: the map's own regional Mars texture (assets/maps/<key>/region*.webp,
 // azimuthal-equidistant about the board centre -- the flat board plane IS that projection).
 import { MAP_KEYS, MAP_LABELS } from './board3d.js';
-import { tName, onLangChange } from '../i18n.js';
+import { FESTIVE } from '../festive.js';
+import { t, tName, onLangChange } from '../i18n.js';
 import { MAP_TEX_V } from './layout.js';
 import { asset } from '../assets.js';
 
@@ -24,10 +25,23 @@ const THETA_MAX = 50 * Math.PI / 180;    // board edge on the globe (board3d.js)
 const REG_A = 62 * Math.PI / 180;        // regional texture radius (the baked regional texture's radius: web/assets/maps/README.md)
 const TEX_W = 256, TEX_H = 296;          // board3d.js cellTex box: a hex is drawn in these units, scaled to 1 x 2*HEX_R
 const SPECIAL_ICON = { 4: 'commerical_district', 7: 'lava_flows', 10: 'mohole_area', 11: 'natural_preserve', 12: 'nuclear_zone', 13: 'restricted_area', 14: 'industrial_center', 15: 'ecological_zone', 16: 'mining_area', 17: 'mining_area' };
-const BONUS_ICON = { 0: 'steel', 1: 'titanium', 2: 'plant', 3: 'card', 4: 'heat', 5: 'power', 11: '../tiles/ocean', 12: '../temperature', 14: '../temperature' };
+const BONUS_ICON = { 0: 'steel', 1: 'titanium', 2: 'plant', 3: 'card', 4: 'heat', 5: 'power', 9: 'delegate', 11: '../tiles/ocean', 12: '../temperature', 14: '../temperature' };
 const BONUS_COST = { 11: 6, 12: 3, 14: 4 };
-const ICON_ASPECT = { card: 334 / 478, '../tiles/ocean': 418 / 483, '../temperature': 163 / 547 };
-const COLONY_K = 1.2;                    // the off-planet hexes are drawn a little larger
+const ICON_ASPECT = { card: 334 / 478, delegate: 548 / 710, '../tiles/ocean': 418 / 483, '../temperature': 163 / 547 };
+
+// the rim tracks' colours, a colour per step (the phone columns' own: hud.js TRACK_RAMP)
+const RIM_RAMP = {
+  temp: [[0, '#4a2bd4'], [3 / 18, '#3158f0'], [6 / 18, '#2398ee'], [8 / 18, '#2fc6ec'], [9 / 18, '#bfeef0'], [10 / 18, '#f7e47a'], [12 / 18, '#fbbf32'], [14 / 18, '#ff8a2a'], [16 / 18, '#f5532b'], [1, '#e0242f']],
+  oxy: [[0, '#1f9c72'], [0.5, '#3cc86c'], [1, '#b4f062']],
+};
+const rampAt = (stops, x) => {
+  let j = 1; while (j < stops.length - 1 && stops[j][0] < x) j++;
+  const [p0, c0] = stops[j - 1], [p1, c1] = stops[j], f = Math.max(0, Math.min(1, (x - p0) / (p1 - p0 || 1)));
+  const ch = (c, i) => parseInt(c.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return '#' + [0, 1, 2].map((i) => Math.round(ch(c0, i) + (ch(c1, i) - ch(c0, i)) * f).toString(16).padStart(2, '0')).join('');
+};
+
+const SPACE_K = 1.35;                   // the tiles in space (Ganymede, Phobos, the Venus cities): larger than a board hex, their names readable 
 
 const el = (tag, attrs, parent) => {
   const e = document.createElementNS(NS, tag);
@@ -73,7 +87,7 @@ export class Board2D {
   // ---------------------------------------------------------------- 3D-only: stubs
   setMoonState() {}
   prewarmTiles(phase, onProgress) { onProgress?.(1); return Promise.resolve(); }
-  setGlobals(temp, oxy, oceans) { this.globals = { temp, oxy, oceans }; }
+  setGlobals(temp, oxy, oceans) { this.globals = { temp, oxy, oceans }; this.syncRim(); }
 
   // ---------------------------------------------------------------- the map
   setMap(map, mapId) {
@@ -98,7 +112,7 @@ export class Board2D {
     const scale = THETA_MAX / rmax;                 // radians per hex unit on the globe
     // layers, bottom to top
     const L = (cls) => el('g', { class: cls }, this.world);
-    this.lDisc = L('b2-disc'); this.lHex = L('b2-hexes'); this.lTiles = L('b2-tiles'); this.lClaims = L('b2-claims');
+    this.lDisc = L('b2-disc'); this.lRim = L('b2-rim'); this.lVen = L('b2-ven'); this.lHex = L('b2-hexes'); this.lTiles = L('b2-tiles'); this.lClaims = L('b2-claims');
     this.lMarks = L('b2-marks'); this.lHl = L('b2-hl'); this.lFx = L('b2-fx'); this.lGhost = L('b2-ghost');
     this.hoverEl = el('polygon', { class: 'b2-hover', points: hexPts(HEX_R * 0.97) }, this.lHl);
     this.hoverEl.style.display = 'none';
@@ -106,12 +120,14 @@ export class Board2D {
     this.cells = [];
     let colonyIdx = 0;
     const top = Math.min(...land.map((s) => uv(s)[1] - v0));
+    const topX = Math.max(...land.filter((s) => Math.abs(uv(s)[1] - v0 - top) < 0.01).map((s) => Math.abs(uv(s)[0] - u0)));
     for (const s of map.spaces) {
       let cell;
       if (s.kind === 2) {
         // off-planet: up-left / up-right of the board, beyond the rim (Ganymede left, Phobos right, as on the globe)
         const side = colonyIdx++ === 0 ? -1 : 1;
-        cell = { i: s.i, colony: true, x: side * (rmax - 0.35), y: top + 0.3, k: COLONY_K };
+        // (a board hex's size, on the board's own grid: the next hex out from the top row's end)
+        cell = { i: s.i, colony: true, x: side * (rmax + 0.6), y: top - 0.05, k: SPACE_K };   // (in space, off the planet's upper limb)
       } else {
         const [u, v] = uv(s);
         cell = { i: s.i, colony: false, x: u - u0, y: v - v0, k: 1 };
@@ -121,15 +137,149 @@ export class Board2D {
       this.cells[s.i] = cell;
       this.buildCell(cell);
     }
-    // the fit box: every hex (the Mars disc may be cropped)
+    this.buildRim();
+    this.buildVenus();
+    this.fitBox();
+    this.apply();
+  }
+  // the fit box: every hex (the Mars disc may be cropped) and the parameter tracks round the board
+  fitBox() {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const c of this.cells) {
       if (!c) continue;
-      const rx = (c.colony ? 1.05 : 0.5) * c.k, ry = (c.colony ? 1.45 : HEX_R) * c.k;   // colonies: their body and label
-      x0 = Math.min(x0, c.x - rx); x1 = Math.max(x1, c.x + rx); y0 = Math.min(y0, c.y - HEX_R * c.k - 0.05); y1 = Math.max(y1, c.y + (c.colony ? ry : HEX_R));
+      const rx = 0.5 * c.k, ry = HEX_R * c.k;
+      x0 = Math.min(x0, c.x - rx); x1 = Math.max(x1, c.x + rx); y0 = Math.min(y0, c.y - HEX_R * c.k - 0.05); y1 = Math.max(y1, c.y + ry);
     }
+    for (const r of [this.rimBox, this.venBox]) if (r) { x0 = Math.min(x0, r.x0); x1 = Math.max(x1, r.x1); y0 = Math.min(y0, r.y0); y1 = Math.max(y1, r.y1); }
     this.box = { x0, y0, x1, y1 };
-    this.apply();
+  }
+
+  // ---------------------------------------------------------------- the global parameters round the board
+  // as on the printed board (and classic.tfmbot.com), easier to read than the top bar's strips on a small
+  // screen: oxygen up the planet's left limb, the temperature up its right, the nine oceans in a row under the board.
+  // mode 'full': all three (the top bar keeps the values only: app.css body.rim-tracks); 'side': a short screen (a phone
+  // held sideways: the action row lies over the board's foot) -- the oceans go up the left instead, outside the oxygen
+  // scale, and the values stay in the top bar; 'oceans': the ocean row alone (phones held upright, where the two scales
+  // are the side columns: hud.js placeTracks). hud.js layout() picks the mode
+  setRim(mode) {
+    if (mode === this.rimMode) return;
+    this.rimMode = mode; this.venDrawn = null;
+    document.body.classList.toggle('rim-tracks', mode === 'full' || mode === 'side');
+    if (!this.lRim) return;
+    this.buildRim(); this.buildVenus(); this.fitBox(); this.apply();
+  }
+  // [Venus Next] the four cities off Mars (Luna Metropolis, Dawn City, Stratopolis, Maxwell Base: the player never picks
+  // their hex): display-only spots in space round the planet, drawn only in a Venus game. cities: the owner per city
+  // (-1 none), or null without Venus; names: their labels
+  setVenus(cities, names) {
+    const key = cities ? cities.join(',') + '|' + names.join('|') : '';
+    if (key === this.venKey) return;
+    const was = !!this.venKey;
+    this.venKey = key; this.ven = cities ? { cities, names } : null;
+    if (!this.lVen) return;
+    if (was !== !!key) this.buildRim();
+    this.buildVenus();
+    if (was !== !!key) { this.fitBox(); this.apply(); }
+  }
+  buildVenus() {
+    const L = this.lVen;
+    if (!L) return;
+    L.textContent = ''; this.venBox = null;
+    const V = this.ven;
+    if (!V || !this.rmax) return;
+    // in space round the planet, a board hex's size like Ganymede and Phobos : one beside each of those two off the upper corners, one off each lower corner
+    const k = SPACE_K, land = this.cells.filter((c) => c && !c.colony), rm = this.rmax;
+    const by = Math.max(...land.map((c) => c.y)), ty = Math.min(...land.map((c) => c.y));
+    const P = [{ x: -(rm + 1.7), y: ty + 1.5 }, { x: rm + 1.7, y: ty + 1.5 }, { x: -(rm + 0.85), y: by + 0.85 }, { x: rm + 0.85, y: by + 0.85 }];
+    const at = (i) => P[i];
+    V.cities.forEach((o, i) => {
+      const p = at(i), g = el('g', { class: 'b2-vcity' + (o >= 0 ? ' built' : ''), transform: `translate(${p.x.toFixed(4)},${p.y.toFixed(4)}) scale(${k})` }, L);
+      el('polygon', { class: 'b2-vhex', points: hexPts(HEX_R * 0.985) }, g);
+      if (o >= 0) {
+        const f = 0.95, W = f, H = 2 * HEX_R * f, pc = css(this.playerColors[o] ?? 0xffffff);
+        el('image', { href: asset('tiles/city.png'), x: (-W / 2).toFixed(4), y: (-H / 2).toFixed(4), width: W.toFixed(4), height: H.toFixed(4) }, g);
+        el('polygon', { class: 'b2-own-shadow', points: hexPts(HEX_R * 0.955) }, g);
+        el('polygon', { class: 'b2-own', points: hexPts(HEX_R * 0.93), stroke: pc }, g);
+      }
+      const words = (V.names[i] || '').split(' '), lines = words.length > 1 ? [words.slice(0, -1).join(' '), words[words.length - 1]] : words;
+      const lb = el('text', { class: 'b2-clabel in b2-vlabel', x: 0, y: 0, transform: 'translate(0,-0.2) scale(0.01)' }, g);
+      lines.forEach((ln, j) => { const s = el('tspan', { x: 0, dy: j ? '1.1em' : '0.8em' }, lb); s.textContent = ln.toLocaleUpperCase(); });
+      el('title', null, g).textContent = V.names[i] || '';
+      g.addEventListener('click', () => this.onVenusCity?.(i));     // (touch screens have no tooltip: hud.js names it)
+    });
+    this.venBox = { x0: Math.min(...P.map((q) => q.x)) - 0.5 * k, x1: Math.max(...P.map((q) => q.x)) + 0.5 * k, y0: 0, y1: by + 0.85 + HEX_R * k };
+  }
+  buildRim() {
+    const L = this.lRim;
+    if (!L) return;
+    L.textContent = ''; this.rim = null; this.rimBox = null;
+    const mode = this.rimMode;
+    if (!mode || !this.rmax) return;
+    const D = Math.PI / 180, R = this.rmax * 1.13, rc = R + 0.36, th = 0.5, r0 = rc - th / 2, r1 = rc + th / 2;
+    const rim = this.rim = { temp: [], oxy: [], ocean: [], val: {} };
+    const yb = Math.max(...this.cells.filter((c) => c && !c.colony).map((c) => c.y)) + HEX_R;   // the board's bottom edge
+    const txt = (cls, x, y, parent) => el('text', { class: cls, transform: `translate(${x.toFixed(4)},${y.toFixed(4)}) scale(0.01)` }, parent);
+    const tip = (g, s) => { el('title', null, g).textContent = s; };
+    const arcs = mode === 'full' || mode === 'side';
+    if (arcs) {
+      // each scale: from 44 degrees below the planet's equator (the board's bottom edge) up to 17 above it (under the
+      // off-planet hexes), its first step at the bottom
+      const A0 = -44 * D, A1 = (this.ven ? 8 : 17) * D;   // (Venus Next: clear of the city spot beside Ganymede / Phobos)
+      const arc = (side, key, vals, bonus, label, what) => {
+        const g = el('g', { class: 'b2-trk ' + key }, L), da = (A1 - A0) / vals.length, gap = 0.02 / rc;
+        const P = (a, r) => `${(side * Math.cos(a) * r).toFixed(4)},${(-Math.sin(a) * r).toFixed(4)}`;
+        vals.forEach((val, i) => {
+          const b0 = A0 + i * da + gap, b1 = A0 + (i + 1) * da - gap, bm = (b0 + b1) / 2, bo = bonus[val];
+          const c = el('g', { class: 'b2-tc' + (bo ? ' bonus' : '') }, g);
+          c.style.setProperty('--tc', rampAt(RIM_RAMP[key], i / (vals.length - 1)));
+          el('polygon', { points: [P(b0, r0), P(bm, r0), P(b1, r0), P(b1, r1), P(bm, r1), P(b0, r1)].join(' ') }, c);
+          const cx = side * Math.cos(bm) * rc, cy = -Math.sin(bm) * rc;
+          // a bonus step: its number toward the board, the reward's icon on the outer half
+          const nx = bo ? cx - side * 0.11 * Math.cos(bm) : cx, ny = bo ? cy + 0.11 * Math.sin(bm) : cy;
+          txt('b2-tnum' + (bo ? ' sm' : ''), nx, ny, c).textContent = label(val);
+          if (bo) {
+            const ix = cx + side * 0.13 * Math.cos(bm), iy = cy - 0.13 * Math.sin(bm);
+            if (bo.ocean) el('polygon', { class: 'b2-tbo', points: hexPts(0.085, ix, iy) }, c);
+            else el('image', { class: 'b2-tbi', href: bo.img, x: (ix - bo.w / 2).toFixed(4), y: (iy - bo.h / 2).toFixed(4), width: bo.w, height: bo.h }, c);
+          }
+          tip(c, bo ? t('track.bonus', { what: what(val), bonus: t(bo.t) }) : what(val));
+          rim[key].push({ g: c, val });
+        });
+        // the value, under the scale's foot
+        if (mode === 'full') rim.val[key] = txt('b2-tval ' + key, side * (Math.cos(A0) * rc - 0.05), yb + 0.42, L);
+      };
+      const temps = []; for (let x = -28; x <= 8; x += 2) temps.push(x);
+      const oxy = []; for (let o = 1; o <= 14; o++) oxy.push(o);
+      const heat = { img: asset('res/heat.png'), w: 0.17, h: 0.17, t: 'track.heatProd' };
+      arc(-1, 'oxy', oxy, { 8: { img: asset('temperature.png'), w: 0.06, h: 0.2, t: 'track.raiseTemp' } }, (o) => String(o), (o) => o + ' % O₂');
+      arc(1, 'temp', temps, { [-24]: heat, [-20]: heat, 0: { ocean: 1, t: 'track.placeOcean' } }, (x) => (x > 0 ? '+' : '') + x, (x) => x + ' °C');
+    }
+    // the oceans: nine hexes in a row under the board, bowed like the limb below them
+    const og = el('g', { class: 'b2-trk ocean' }, L);
+    const k = mode === 'oceans' ? 1.45 : 1, ro = r1 + 0.3;          // (larger on a phone; 'side': a second ring's radius)
+    for (let i = 0; i < 9; i++) {
+      let x = (i - 4) * 0.47 * k, y = yb + 0.12 + 0.32 * k - 0.018 / k * x * x;
+      if (mode === 'side') { const a = (-34 + i * 4.4) * D; x = -Math.cos(a) * ro; y = -Math.sin(a) * ro; }
+      const p = el('polygon', { class: 'b2-oc', points: hexPts(0.21 * k, x, y) }, og);
+      tip(p, t('track.ocean', { n: i + 1 }));
+      rim.ocean.push({ g: p, val: i + 1 });
+    }
+    if (mode !== 'side') rim.val.ocean = txt('b2-tval ocean' + (k > 1 ? ' lg' : ''), 4.5 * 0.47 * k + 0.42 * k, yb + 0.12 + 0.3 * k, L);
+    const y1 = mode === 'side' ? 0 : yb + 0.16 + 0.58 * k;
+    this.rimBox = { x0: mode === 'side' ? -(ro + 0.3) : arcs ? -(r1 + 0.08) : 0, x1: arcs ? r1 + 0.08 : 0, y0: 0, y1 };
+    this.syncRim();
+  }
+  syncRim() {
+    const rim = this.rim, G = this.globals;
+    if (!rim || !G) return;
+    const set = (cells, cur) => {
+      let last = null;
+      for (const c of cells) { const on = c.val <= cur; c.g.classList.toggle('on', on); c.g.classList.remove('cur'); if (on) last = c; }
+      last?.g.classList.add('cur');
+    };
+    set(rim.temp, G.temp); set(rim.oxy, G.oxy); set(rim.ocean, G.oceans);
+    const val = (key, s, max) => { const e = rim.val[key]; if (e) { e.textContent = s + (max ? ' ✓' : ''); e.classList.toggle('maxed', !!max); } };
+    val('temp', `${G.temp > 0 ? '+' : ''}${G.temp} °C`, G.temp >= 8); val('oxy', `${G.oxy} % O₂`, G.oxy >= 14); val('ocean', `${G.oceans}/9`, G.oceans >= 9);
   }
 
   // the planet under the grid: this map's regional texture, a soft-edged disc a little wider than the board
@@ -165,17 +315,13 @@ export class Board2D {
   buildCell(c) {
     const g = el('g', { class: 'b2-cell' + (c.kind === 1 ? ' ocean' : c.colony ? ' colony' : ''), transform: `translate(${c.x.toFixed(4)},${c.y.toFixed(4)})${c.k !== 1 ? ` scale(${c.k})` : ''}` }, this.lHex);
     c.g = g;
-    if (c.colony) {
-      const gany = /ganymede/i.test(c.name || '');
-      el('circle', { class: 'b2-moon ' + (gany ? 'gany' : 'phobos'), cx: 0, cy: 0, r: gany ? 0.62 : 0.52 }, g);
-    }
     el('polygon', { class: 'b2-hex', points: hexPts(HEX_R * 0.985) }, g);
     el('polygon', { class: 'b2-hexin', points: hexPts(HEX_R * 0.9) }, g);
     const deco = el('g', { class: 'b2-deco', transform: `scale(${1 / TEX_W}) translate(${-TEX_W / 2},${-TEX_H / 2})` }, g);
     c.deco = deco;
     this.drawDeco(c);
     if (c.colony) {
-      c.label = el('text', { class: 'b2-clabel', x: 0, y: 0, transform: `translate(0,${(HEX_R + 0.2).toFixed(3)}) scale(0.01)` }, g);
+      c.label = el('text', { class: 'b2-clabel in', x: 0, y: 0, transform: 'translate(0,-0.2) scale(0.01)' }, g);
       this.relabelColony(c);
     }
   }
@@ -333,6 +479,15 @@ export class Board2D {
     el('path', { d: 'M-.04 .02 L.04 .02 L.055 .27 L-.055 .27 Z', fill: '#1e4d22' }, tree);
     for (const [x, y, r] of [[-.12, -.1, .13], [.12, -.1, .13], [0, -.22, .15], [0, -.04, .14]])
       el('circle', { cx: x, cy: y, r, fill: '#2f7033', stroke: '#1e4d22', 'stroke-width': .014 }, tree);
+    if (FESTIVE) {                                      // (holidays: a fir with snow on its branches, baubles and a star in the crown's place)
+      for (const c of [...tree.querySelectorAll('circle')]) c.remove();
+      for (const [y, w, hh] of [[.13, .25, .24], [-.03, .2, .22], [-.18, .145, .2]]) {
+        el('path', { d: `M0 ${y - hh} L${w} ${y} Q${w / 2} ${y + .035} 0 ${y + .012} Q${-w / 2} ${y + .035} ${-w} ${y} Z`, fill: '#1f6a35', stroke: '#123f20', 'stroke-width': .012 }, tree);
+        el('path', { d: `M0 ${y - hh} L${w * .62} ${y - hh * .38} Q${w * .42} ${y - hh * .2} ${w * .26} ${y - hh * .42} Q${w * .1} ${y - hh * .16} ${-w * .1} ${y - hh * .4} Q${-w * .34} ${y - hh * .14} ${-w * .62} ${y - hh * .38} Z`, fill: '#f6fbff' }, tree);
+      }
+      for (const [x, y, c] of [[-.17, .1, '#ff4d4d'], [-.05, .09, '#ffd34d'], [.08, .1, '#5ab4ff'], [.18, .1, '#ff8ae2'], [-.11, -.06, '#5ab4ff'], [.03, -.07, '#ff4d4d'], [.13, -.06, '#ffd34d'], [-.05, -.21, '#ffd34d'], [.06, -.21, '#ff4d4d']]) el('circle', { cx: x, cy: y, r: .023, fill: c, stroke: '#00000066', 'stroke-width': .006 }, tree);
+      el('polygon', { points: Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? .026 : .062; return `${(Math.cos(a) * d).toFixed(3)},${(-.39 + Math.sin(a) * d).toFixed(3)}`; }).join(' '), fill: '#ffd23f', stroke: '#8a6410', 'stroke-width': .008 }, tree);
+    }
     if (owner >= 0) {                                   // the player marker: a little cube, top face lit
       const pc = css(this.playerColors[owner] ?? 0xffffff), m = el('g', { transform: `translate(${(0.19 * s).toFixed(3)},${(-0.24 * s).toFixed(3)}) scale(${(1.4 * s).toFixed(3)})` }, g);
       el('polygon', { points: '-.07,-.035 0,-.07 .07,-.035 0,0', fill: pc, stroke: 'rgba(0,0,0,.55)', 'stroke-width': .01 }, m);

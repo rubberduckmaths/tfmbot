@@ -16,17 +16,18 @@
 //
 // Auto (the default) starts from a device guess (coarse pointer, deviceMemory,
 // hardwareConcurrency), then watches the real frames once the board is on
-// screen and its shaders are compiled (begin(), called from app/): a first 3 s window after a 2.5 s settle (the warm-up benchmark),
-// then every 5 s -- whenever the median frame time of a window is above 28 ms
-// it steps down one level (and remembers that for this device; there is no loading-screen benchmark since 10-14 -- the
-// start level is a guess from the device and the chip's name). Slow at Low, the app offers the 2D map (onSlow). It never steps up by itself;
-// picking a level in the settings (or ?quality=high|medium|low|auto, not
-// saved) overrides it.
+// screen and its shaders are compiled (begin(), called from app/), in 5 s windows (steady.js ): only LASTING slowness --
+// three slow windows of four, a slow one having hardly a frame on time -- takes one step down: High, Medium, Low, then Low with fewer
+// pixels, then the app offers the 2D map (onSlow). After a calm spell it climbs a step again, up to the device's own level, waiting longer
+// after each climb that did not hold. The next visit starts lower only if two visits within the last day ended lower.
+// Picking a level in the settings (or ?quality=high|medium|low|auto, not saved) overrides it: a picked level is never lowered, nor its pixels.
 //
 // ?stats: a small overlay with renderer.info (draw calls, triangles, points,
 // programs, geometries, textures), fps and frame times, plus a console note
 // whenever a shader program is compiled after start-up (markWarm(), called
 // once the prewarms have run): a lazy compile mid-game is a hitch.
+import { Memory, Steady } from './steady.js';
+
 export const LEVELS = ['low', 'medium', 'high'];
 // [perf, 2026-10-07] the rendering optimisations, each with a switch for tests and comparisons (on for everyone since
 // the owner's call, 10-07; ?perfab / ?perfc / ?perfd = 0 turns one off, = 1 on; perf.js's perf-frames reports them):
@@ -39,11 +40,10 @@ export const PERF_B = perfFlag('perfab');
 export const PERF_C = perfFlag('perfc');
 export const PERF_D = perfFlag('perfd');
 const RANK = { low: 0, medium: 1, high: 2 };
-const KEY = 'gfx', AUTO_KEY = 'gfxAuto';
+const KEY = 'gfx', OLD_AUTO_KEY = 'gfxAuto';     // (gfxAuto: the old rule's single drop, kept for good: thrown away)
 export const SLOW_MS = 28;                  // median frame time that counts as "not smooth"
-const WINDOW_MS = 5000;              // ... over this long
 const WARM_MS = 2500;                // frames right after start are compile / upload hitches: ignored
-const FIRST_MS = 3000;               // the first window (the warm-up benchmark) is shorter
+const CHANGE_MS = 4000;              // frames right after a level change (its shaders, its tiles) likewise
 
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private mode */ } };
@@ -69,7 +69,7 @@ export function weakGpu(name) {
   if (/UHD Graphics/i.test(g)) return 'medium';
   return null;
 }
-// [owner 10-14] graphics that 3D would only crawl on go straight to the 2D map (app.js, board3d.js): a software renderer (no
+// graphics that 3D would only crawl on go straight to the 2D map (app.js, board3d.js): a software renderer (no
 // GPU driver in use) and old chips -- Intel's pre-UHD "HD Graphics", GeForce 200-700 and Radeon HD series, old Mali / Adreno
 // (newer weak chips start 3D at Low and are offered the 2D map in play if it stays slow: Quality.onSlow)
 export function too2d(name) {
@@ -79,7 +79,7 @@ export function too2d(name) {
 }
 // the player chose the 3D globe (Settings > Board view, or ?board=3d): never sent to the 2D map on their behalf
 export function chose3d() { try { return new URLSearchParams(location.search).get('board') === '3d' || lsGet('boardView') === '3d'; } catch { return false; } }
-// a learned auto level is only reused on the same kind of screen
+// a remembered auto level is only used on the same kind of screen
 function deviceSig() { return `${screen.width}x${screen.height}@${devicePixelRatio}`; }
 
 class Quality {
@@ -90,8 +90,10 @@ class Quality {
     const saved = lsGet(KEY);
     this.setting = this.forced || (LEVELS.includes(saved) ? saved : 'auto');
     this.listeners = [];
-    this.times = [];                 // [t, ms] frame intervals of the current window
-    this.slowFloor = 0;              // slow windows in a row at the floor (frame: onSlow)
+    lsSet(OLD_AUTO_KEY, null);
+    this.mem = new Memory('gfxDrops', deviceSig());
+    this.steady = new Steady({ slowMs: SLOW_MS });
+    this.res = 1;                    // Auto at Low: the share of its pixels drawn (frame)
     this.t0 = performance.now();
     this.started = false;            // begin(): the game is on screen (loading-screen frames say nothing)
     this.level = this.setting === 'auto' ? this.autoStart() : this.setting;
@@ -100,11 +102,14 @@ class Quality {
     try { this.stats = new URLSearchParams(location.search).has('stats'); } catch { this.stats = false; }
   }
   autoStart() {
-    const guess = deviceGuess();
-    const [lv, sig] = String(lsGet(AUTO_KEY) || '').split('|');
-    this.learned = !this.forced && LEVELS.includes(lv) && sig === deviceSig();   // (measured on this device before)
-    if (this.learned && RANK[lv] < RANK[guess]) return lv;
-    return guess;
+    const guess = this.top = deviceGuess();                // (top: how far Auto climbs back)
+    const seen = this.forced ? null : this.mem.repeated();
+    if (!seen) return guess;
+    const lv = LEVELS[Math.max(...seen.slice(-2).map((x) => RANK[x.lv] ?? 2))];   // (the better of the last two)
+    this.learned = RANK[lv] < RANK[guess];
+    if (!this.learned) return guess;
+    this.steady.upWait = 10 * 60e3;                        // (known to be slow: a climb is tried later)
+    return lv;
   }
   // the WebGL renderer's name (board3d.js, as soon as it has a context): a software renderer (SwiftShader, llvmpipe,
   // Microsoft Basic Render) gets Low under Auto at once -- before anything is built at a higher level; a weak
@@ -115,19 +120,17 @@ class Quality {
     // (not for automated browsers: the tests run on SwiftShader and must see the globe)
     let bot = false; try { bot = !!navigator.webdriver; } catch { /* no navigator */ }
     this.prefer2d = too2d(this.gpu) && !chose3d() && !bot;
-    if (this.software && this.setting === 'auto' && !this.forced) this.setLevel('low');
-    else if (this.setting === 'auto' && !this.forced && !this.learned) {          // (a level learned on this device stays)
-      const w = weakGpu(this.gpu);
-      if (w && RANK[w] < RANK[this.level]) this.setLevel(w);
-    }
+    if (this.setting !== 'auto' || this.forced) return;
+    const w = this.software ? 'low' : weakGpu(this.gpu);
+    if (w && RANK[w] < RANK[this.top]) this.top = w;
+    if (RANK[this.level] > RANK[this.top]) this.setLevel(this.top);
   }
-  // the board is on screen -- the warm-up benchmark starts now
+  // the board is on screen: from here on the frames count
   begin() {
     if (this.started) return;
     this.started = true;
-    this.t1 = performance.now();
-    this.times = [];
-    this.nextCheck = this.t1 + WARM_MS + FIRST_MS;
+    this.steady.reset(performance.now(), WARM_MS);
+    this.note('start', this.setting !== 'auto' ? 'picked' : this.learned && this.level !== this.top ? 'remembered' : this.software ? 'software' : 'guess');
   }
   get rank() { return RANK[this.level]; }
   get high() { return this.level === 'high'; }
@@ -142,48 +145,56 @@ class Quality {
     this.setting = setting;
     this.forced = null;
     lsSet(KEY, setting === 'auto' ? null : setting);
-    if (setting === 'auto') { lsSet(AUTO_KEY, null); this.setLevel(deviceGuess()); }
-    else this.setLevel(setting);
-    this.times = []; this.nextCheck = performance.now() + WARM_MS + WINDOW_MS;
-    this.t1 = performance.now();
+    const res = this.res;
+    this.res = 1; this.mem.put([]); this.learned = false; this.steady = new Steady({ slowMs: SLOW_MS }); this.steady.reset(performance.now(), CHANGE_MS);
+    const lv = setting === 'auto' ? this.top || deviceGuess() : setting;
+    if (lv !== this.level) this.setLevel(lv); else if (res !== 1) this.tell();
+    this.note('chose', setting);
   }
   setLevel(lv) {
     if (lv === this.level) return;
     this.level = lv;
     this.applyDom();
-    for (const f of this.listeners) { try { f(lv); } catch (e) { console.warn('gfx listener', e); } }
+    this.tell();
   }
+  tell() { for (const f of this.listeners) { try { f(this.level); } catch (e) { console.warn('gfx listener', e); } } }
   applyDom() { try { document.documentElement.dataset.gfx = this.level; } catch { /* no DOM */ } }
 
-  // every rendered frame (board3d.js frame()): ms since the previous one.
-  // Returns true when auto just stepped down.
+  // every rendered frame (board3d.js frame()): ms since the previous one, less what the frame cap waited
   frame(now, ms) {
     if (this.stats) this.statFrame(now, ms);
-    if (!this.started) { if (now - this.t0 > 30000) this.begin(); return false; }   // (in case nobody calls begin)
-    if (document.hidden || this.skip) { this.skip = false; this.times = []; this.nextCheck = Math.max(this.nextCheck, now + WINDOW_MS); return false; }   // back from a hidden tab: start the window over
-    if (now - this.t1 < WARM_MS) return false;
-    this.times.push(ms);
-    if (now < this.nextCheck || this.times.length < 5) return false;
-    const med = median(this.times);
-    this.times = [];
-    this.nextCheck = now + WINDOW_MS;
-    // [owner 10-14] slow at the floor -- Low, or a level the player chose -- for two windows running: the app offers the 2D
-    // map (onSlow, once a session)
-    if (med > SLOW_MS && (this.setting !== 'auto' || this.level === 'low')) {
-      if (++this.slowFloor >= 2 && !this.slowSaid) { this.slowSaid = true; try { this.onSlow?.(med); } catch (e) { console.warn('onSlow', e); } }
-    } else this.slowFloor = 0;
-    if (this.setting !== 'auto' || med <= SLOW_MS || this.level === 'low') return false;
-    this.stepDown(med, `over ${WINDOW_MS / 1000} s`);
+    if (!this.started) { if (now - this.t0 > 30000) this.begin(); return; }   // (in case nobody calls begin)
+    const S = this.steady;
+    if (document.hidden || this.skip) { this.skip = false; S.skip(now); return; }   // back from a hidden tab: the window over again
+    const w = S.push(now, ms);
+    if (!w) return;
+    if (w.lasting) {
+      // (what is only decoration goes first, for the rest of the visit: the holidays' falling snow, festive.js -- it costs nobody a level)
+      if (this.relief?.()) { this.note('decor off', w.med); S.reset(now, CHANGE_MS); return; }
+      if (this.setting === 'auto' && this.lower(w.med)) { S.down(now, CHANGE_MS); this.lowAt = now; return; }
+      // slow at the floor -- Low with the fewest pixels, or the level the player picked: the app offers the 2D map
+      // (onSlow, once a visit). A picked level stays as it is
+      if (!this.slowSaid) { this.slowSaid = true; this.note('offer2d', w.med); try { this.onSlow?.(w.med); } catch (e) { console.warn('onSlow', e); } }
+      S.reset(now);
+    } else if (w.climb && this.setting === 'auto' && this.higher()) { S.climb(now, CHANGE_MS); this.upAt = now; }
+    // remembered for this device (steady.js Memory: used once it happened in two visits): a step down that has stood for a minute;
+    // forgotten once this visit has been back up for three
+    if (this.lowAt && now - this.lowAt > 60e3) { this.lowAt = 0; this.mem.note({ lv: this.level }); }
+    if (this.upAt && now - this.upAt > 180e3) { this.upAt = 0; if (this.level === this.top) this.mem.clear(); else this.mem.note({ lv: this.level }); }
+  }
+  // what Auto did in this visit, for the reports (perf.js): [s since the page opened, what, level, share of the pixels, why]
+  note(what, why = '') { (this.trail ||= []).push([Math.round(performance.now() / 1000), what, this.level, +this.res.toFixed(2), typeof why === 'number' ? Math.round(why) + ' ms' : why]); if (this.trail.length > 40) this.trail.splice(1, 1); }
+  // Auto, one step down / up: the level, then at Low the pixels. False: there is none left
+  lower(med) {
+    if (this.level !== 'low') { const to = LEVELS[this.rank - 1]; console.info(`[gfx] auto: lastingly slow (${med.toFixed(1)} ms) -> ${to}`); this.setLevel(to); this.note('down', med); return true; }
+    if (this.res < 0.6) return false;
+    this.res *= 0.75; console.info(`[gfx] auto: still slow (${med.toFixed(1)} ms) -> ${Math.round(100 * this.res)} % of the pixels`); this.tell(); this.note('down', med);
     return true;
   }
-  // Auto: one level down (remembered for this device) when frames take longer than SLOW_MS (frame()). True if it stepped.
-  stepDown(med, what = '') {
-    if (this.setting !== 'auto' || this.level === 'low' || !(med > SLOW_MS)) return false;
-    const to = LEVELS[this.rank - 1];
-    lsSet(AUTO_KEY, `${to}|${deviceSig()}`);
-    this.learned = true;
-    console.info(`[gfx] auto: median frame ${med.toFixed(1)} ms ${what} -> ${to}`);
-    this.setLevel(to);
+  higher() {
+    if (this.level === 'low' && this.res < 1) { this.res = this.res > 0.7 ? 1 : this.res / 0.75; this.tell(); this.note('up'); return true; }
+    if (RANK[this.level] >= RANK[this.top]) return false;
+    const to = LEVELS[this.rank + 1]; console.info('[gfx] auto: calm for a while -> ' + to); this.setLevel(to); this.note('up');
     return true;
   }
 
@@ -226,7 +237,7 @@ function median(a) {
   return s[s.length >> 1];
 }
 
-// [owner 10-15] frame pacing. The browser calls the 3D loop once per screen refresh (60 Hz up to 144-240 Hz on gaming
+// frame pacing. The browser calls the 3D loop once per screen refresh (60 Hz up to 144-240 Hz on gaming
 // monitors), and the board drew every one of them: a 2080 SUPER ran a late-game board flat out at 144 fps and "cooked".
 // The loop now draws on every k-th refresh, k whole so the frames stay evenly spaced:
 //   smooth  (default) about 60 fps: 60 Hz -> 60, 120 -> 60, 144 -> 72, 165 -> 82, 240 -> 60; idle (no input for

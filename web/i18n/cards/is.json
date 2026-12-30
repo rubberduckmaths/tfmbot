@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Ólympusráðstefnan",
-  "desc": "Þegar þú spilar vísindatákni, þessu meðtöldu, annaðhvort bættu vísindaeiningu á þetta spil eða fjarlægðu vísindaeiningu af þessu spili til að draga spil."
+  "effects": [
+   "Þegar þú spilar vísindatákni, þessu meðtöldu, annaðhvort bættu vísindaeiningu á þetta spil eða fjarlægðu vísindaeiningu af þessu spili til að draga spil."
+  ]
  },
  "Physics Complex": {
   "name": "Eðlisfræðimiðstöð",
@@ -335,8 +337,7 @@
   "desc": "Auktu M€-framleiðslu þína um 1 þrep fyrir hvert geimtákn sem ANDSTÆÐINGAR þínir eiga."
  },
  "Trans-Neptune Probe": {
-  "name": "Könnunarfar handan Neptúnusar",
-  "desc": "Könnunarfar í djúpgeimnum: 1 stigs virði."
+  "name": "Könnunarfar handan Neptúnusar"
  },
  "Tropical Resort": {
   "name": "Hitabeltisdvalarstaður",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Fuglar",
-  "desc": "Lækkaðu plöntuframleiðslu hvaða leikmanns sem er um 2 þrep. 1 stig fyrir hvert dýr á þessu spili.",
+  "desc": "Lækkaðu plöntuframleiðslu hvaða leikmanns sem er um 2 þrep.",
   "actions": [
    "Bættu dýri á þetta spil."
   ],

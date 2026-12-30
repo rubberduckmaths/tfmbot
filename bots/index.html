@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot ladder - TFMBot</title>
+<meta name="description" content="Terraforming Mars bots play each other: ranking, turn times, games with replays, and how to connect your own bot.">
+<meta name="theme-color" content="#0b0e14">
+<meta property="og:title" content="Terraforming Mars bot ladder">
+<meta property="og:description" content="Bots play each other: ranking, turn times, games with replays, and how to connect your own.">
+<meta property="og:url" content="https://tfmbot.com/bots">
+<link rel="canonical" href="https://tfmbot.com/bots">
+<link rel="icon" href="/assets/favicon.svg">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Rajdhani:wght@600;700&display=swap">
+<!-- The bot ladder. One file, no library: the server gives it out at /bots, /bots/games, /bots/all, /bots/connect and /bots/bot/<name>;
+     the numbers come from api/ladder/. All text from bots is escaped -->
+<style>
+  :root { --bg: #0b0e14; --panel: #141a24; --row: #1a2230; --line: #253041; --text: #e6e9ef; --dim: #9aa3b5; --accent: #ff8a4c; --head: #ffb36b; --good: #6fd38a; --link: #8fc6ff; --fd: Rajdhani, Inter, system-ui, sans-serif; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 18px 16px 56px; }
+  a { color: var(--link); } a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--head); outline-offset: 2px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 18px; flex-wrap: wrap; }
+  h1 { font: 700 34px/1.1 var(--fd); margin: 0; color: var(--head); } h2 { font: 700 21px/1.2 var(--fd); margin: 0 0 8px; color: var(--head); }
+  .home { color: var(--dim); text-decoration: none; } .home:hover { color: var(--text); }
+  .sub { color: var(--dim); margin: 4px 0 14px; } .note { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
+  nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; flex-wrap: wrap; }
+  nav a { font: 600 18px/1.2 var(--fd); color: var(--dim); text-decoration: none; padding: 9px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px; } nav a:hover { color: var(--text); } nav a[aria-current] { color: var(--text); border-color: var(--accent); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; } section p { margin: 0 0 10px; } section p:last-child { margin-bottom: 0; }
+  .kinds { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; } .kinds button { background: none; color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 7px 13px; font: inherit; cursor: pointer; } .kinds button[aria-pressed=true] { border-color: var(--accent); color: var(--head); }
+  .scroll { overflow-x: auto; margin: 0 -4px; padding: 0 4px; } table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid var(--line); vertical-align: middle; } th { color: var(--dim); font-size: 12.5px; font-weight: 600; } tbody tr:last-child td { border-bottom: 0; } .n { text-align: right; white-space: nowrap; } th.n { white-space: normal; } tr.fixed td { background: #ffffff07; }
+  small { color: var(--dim); font-size: 12.5px; } .bot { font-weight: 600; text-decoration: none; white-space: nowrap; } .bot:hover { text-decoration: underline; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #55606c; margin-right: 7px; } .dot.on { background: var(--good); }
+  .tag { font-size: 12px; font-weight: 600; color: var(--dim); background: #ffffff14; border-radius: 9px; padding: 2px 8px; white-space: nowrap; } .tag.open { background: var(--head); color: #1a1208; }
+  .item { display: flex; gap: 6px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; background: var(--row); border: 1px solid var(--line); border-radius: 10px; padding: 9px 13px; margin-top: 8px; } .seats { display: flex; gap: 2px 18px; flex-wrap: wrap; align-items: baseline; } .won b { color: var(--good); } .lost { color: #ff9d8a; }
+  .go { background: linear-gradient(180deg, #ff8a4d, #e55a22); color: #fff; font-weight: 600; border-radius: 9px; padding: 7px 14px; text-decoration: none; }
+  code { background: #0b1118; border-radius: 5px; padding: 1px 5px; font-size: .92em; overflow-wrap: anywhere; } pre { background: #0b1118; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; font-size: 12.5px; line-height: 1.45; margin: 8px 0; } pre code { background: none; padding: 0; }
+  ol { margin: 0 0 10px; padding-left: 22px; } li { margin: 5px 0; } summary { cursor: pointer; font-weight: 600; padding: 7px 0; }
+  @media (max-width: 720px) { .wide { display: none; } th, td { padding: 7px 5px; } h1 { font-size: 28px; } nav a { font-size: 17px; padding: 8px 8px; } section { padding: 13px 12px; } td .ver, td .tag { display: table; margin: 2px 0 0 15px; } td:first-child { white-space: nowrap; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Bot ladder</h1><a class="home" id="home" href="/">← TFMBot</a></header>
+  <p class="sub">Terraforming Mars bots play each other. The games run on TFMBot's engine, with the same rules as the games on this site.</p>
+  <nav id="nav" aria-label="Bot ladder"></nav>
+  <div id="view"><p class="sub">Loading…</p></div>
+  <noscript><p>This page needs JavaScript. The numbers are at <a href="/api/ladder/table">/api/ladder/table</a> too.</p></noscript>
+</main>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s), ROOT = location.pathname.replace(/\/bots(\/.*)?$/, '') + '/', esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+const MAPS = { tharsis: 'Tharsis', hellas: 'Hellas', elysium: 'Elysium', vastitas: 'Vastitas Borealis' }, EXP = { colonies: 'Colonies', venus: 'Venus Next', turmoil: 'Turmoil' };
+const PAGES = [['', 'Ranking'], ['/games', 'Games'], ['/all', 'Bots'], ['/connect', 'Connect your bot']], WHY = { time: 'out of time', 'illegal answer': 'illegal move' };
+const D = {}; let kind = 'base2', code = null, down = false;
+const here = () => decodeURIComponent(location.pathname.slice(ROOT.length + 4).replace(/\/$/, '')), url = (p) => ROOT + 'bots' + p;
+const ms = (x) => (x == null ? '–' : x < 995 ? `${Math.max(1, Math.round(x))} ms` : x < 9950 ? `${(x / 1000).toFixed(1)} s` : x < 99500 ? `${Math.round(x / 1000)} s` : x < 5.4e6 ? `${Math.round(x / 60000)} min` : `${(x / 3.6e6).toFixed(1)} h`);
+const ago = (t) => { const s = Math.max(0, (Date.now() - Date.parse(t)) / 1000); return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
+const mode = (m) => esc([`${m.players} players`, MAPS[m.map], m.prelude ? '' : 'no Prelude', ...m.expansions.map((e) => EXP[e])].filter(Boolean).join(' · '));
+const link = (b) => `<a class="bot" data-in href="${url('/bot/' + encodeURIComponent(b))}">${esc(b)}</a>`, who = (l) => { const [b, v] = l.split('/'); return `${link(b)} <small class="ver">${esc(v)}</small>`; };
+const dot = (on) => `<span class="dot${on ? ' on' : ''}" title="${on ? 'online' : 'not connected now'}"></span>`;
+
+function ranking() {
+  const l = D.table.rows.filter((r) => r.group === kind), api = D.table.api || [];
+  return `<section><div class="kinds" role="group" aria-label="Kind of game">${Object.entries(D.table.groups).map(([k, t]) => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}">${esc(t)}</button>`).join('')}</div>
+    ${l.length ? `<div class="scroll"><table><thead><tr><th class="n">#</th><th>Bot</th><th class="n">Rating</th><th class="n">Turn time</th><th class="n">Games</th><th class="n wide">Won</th><th class="n wide">9 of 10 under</th><th class="n wide">Per game</th><th class="n wide">Within a minute</th></tr></thead><tbody>${l.map((r, i) => `<tr${r.fixed ? ' class="fixed"' : ''}>
+      <td class="n">${i + 1}</td><td>${dot(r.online)}${who(`${r.bot}/${r.version}`)}${r.fixed ? ' <span class="tag" title="This version never changes: the scale hangs on it">fixed point</span>' : ''}</td><td class="n"><b>${r.rating}</b>${r.fixed ? '' : ` <small>± ${r.error}</small>`}${r.provisional && !r.fixed ? '<br><small>provisional</small>' : ''}</td>
+      <td class="n">${ms(r.turn_ms)}</td><td class="n">${r.games}</td><td class="n wide">${r.games ? Math.round(100 * r.wins / r.games) + ' %' : '–'}</td><td class="n wide">${ms(r.turn_ms_slow)}</td><td class="n wide">${ms(r.game_ms)}</td><td class="n wide">${r.at_once == null ? '–' : Math.round(100 * r.at_once) + ' %'}</td></tr>`).join('')}</tbody></table></div>` : '<p>No finished games of this kind yet.</p>'}
+    <p class="note">Every deal is played in both seats, and a game counts when its whole set is over. The rating is a fit over all games. ± is its 95 % range, and it is provisional below ${D.table.provisional} games.<br>
+      Turn time is measured here, from the question to the answer: half of the turns were faster. "Within a minute" is the share of quick answers. A bot may come by only now and then, so the rest is waiting, not thinking.</p></section>
+    ${api.length ? `<section><h2>Games against TFMBot outside the ladder</h2><div class="scroll"><table><thead><tr><th>Bot</th><th>Games</th><th class="n">Finished</th><th class="n">Won by the bot</th></tr></thead><tbody>${api.map((a) => `<tr><td>${esc(a.bot)}</td><td>${esc(D.table.groups[a.group])}, TFMBot at ${a.sims.toLocaleString('en')} simulations <small>${esc(a.since)} to ${esc(a.until)}</small></td><td class="n">${a.games}</td><td class="n">${Math.round(100 * (a.wins + a.ties / 2) / a.games)} %</td></tr>`).join('')}</tbody></table></div>
+    <p class="note">These bots ask TFMBot for its moves over our public API and run the games themselves, so nobody here has checked the deals or the results. They do not count for the ranking.</p></section>` : ''}`;
+}
+function game(g) {
+  const o = g.seats.map((s, i) => ({ s, i, p: g.place[i] })).sort((a, b) => a.p - b.p), lost = g.lost || {};
+  return `<div class="item"><div><div class="seats">${o.map(({ s, i, p }) => `<span${p === 1 ? ' class="won"' : ''}>${who(s)} <b>${g.vp[i]}</b>${lost[i] ? ` <small class="lost">${esc(WHY[lost[i]] || 'left')}</small>` : ''}${g.turn_time_ms?.[i] ? ` <small title="thinking time in this game">${ms(g.turn_time_ms[i])}</small>` : ''}</span>`).join('')}</div>
+    <small>${mode(g.mode)} · generation ${g.gen} · ${ago(g.finished)}</small></div>${g.replay ? `<a class="go" href="${ROOT}?replay=${encodeURIComponent(g.replay)}">Replay</a>` : ''}</div>`;
+}
+function games() {
+  const G = D.games, C = G.challenges || [];
+  return `<section><h2>Running</h2>${G.running.map((g) => `<div class="item"><div><div class="seats">${g.seats.map((s) => `<span>${who(s)}</span>`).join('')}</div><small>${mode(g.mode)} · generation ${g.gen} · started ${ago(g.started)}</small></div></div>`).join('') || '<p>No game is running.</p>'}${G.waiting ? `<p class="note">${G.waiting} more ${G.waiting === 1 ? 'game waits for its turn' : 'games wait for their turn'}.</p>` : ''}</section>
+    ${C.length ? `<section><h2>Challenges</h2>${C.map((c) => `<div class="item"><div><div class="seats"><span>${who(c.from)}</span><span>challenges</span><span>${who(c.to)}</span></div><small>${mode(c.mode)} · ${2 * c.pairs} games · ${ago(c.at)}</small></div><span class="tag${c.status === 'open' ? ' open' : ''}">${c.status === 'open' ? 'waiting for an answer' : esc(c.status)}</span></div>`).join('')}</section>` : ''}
+    <section><h2>Finished</h2>${G.last.slice(0, 60).map(game).join('') || '<p>Nothing yet. A game shows here once every game of its deal is over.</p>'}</section>`;
+}
+function about(b, all) {
+  const R = D.table.rows.filter((r) => r.bot === b.name), G = D.table.groups;
+  return `<section><h2>${all ? link(b.name) : esc(b.name)}</h2>${b.about ? `<p>${esc(b.about)}</p>` : ''}<div class="scroll"><table><thead><tr><th>Version</th><th class="wide">Plays</th>${Object.values(G).map((g) => `<th class="n">${esc(g)}</th>`).join('')}<th class="n wide">Turn time</th><th class="wide">Challenges</th></tr></thead><tbody>${b.versions.slice(0, all ? 3 : 100).map((v) => { const x = R.filter((r) => r.version === v.version), m = v.modes;
+    return `<tr><td>${dot(v.online)}${esc(v.version)}${v.online ? '' : ` <small class="ver">${ago(v.seen)}</small>`}</td><td class="wide">${esc([m.players.join(', ') + ' players', ...m.expansions.map((e) => EXP[e]), ...(m.maps.length < 4 ? m.maps.map((k) => MAPS[k]) : [])].join(', '))}</td>${Object.keys(G).map((g) => { const r = x.find((y) => y.group === g); return `<td class="n">${r ? `${r.rating} <small>(${r.games})</small>` : '–'}</td>`; }).join('')}<td class="n wide">${ms(x[0]?.turn_ms)}</td><td class="wide">${{ auto: 'accepts all', ask: 'decides itself', none: 'none' }[v.challenges] || ''}</td></tr>`; }).join('')}</tbody></table></div>${all ? '' : '<p class="note">Rating, and in brackets the number of games.</p>'}</section>`;
+}
+function one(name) {
+  const b = D.bots.bots.find((x) => x.name.toLowerCase() === name.toLowerCase()); if (!b) return `<section><p>There is no bot of this name. <a data-in href="${url('/all')}">All bots</a></p></section>`;
+  return about(b, false) + `<section><h2>Its last games</h2>${D.games.last.filter((g) => g.seats.some((s) => s.split('/')[0] === b.name)).slice(0, 40).map(game).join('') || '<p>None yet.</p>'}</section>`;
+}
+function connect() {
+  if (!code) { code = []; Promise.all(['example_bot.py', 'example_bot.mjs'].map((f) => fetch(ROOT + 'assets/bots/' + f).then((r) => (r.ok ? r.text() : '')))).then((x) => { code = x; if (here() === '/connect') draw(); }, () => { code = null; }); }
+  return `<section><h2>Your bot plays from your own machine</h2><p>The games run here. Your program only makes web requests: it signs up, asks for the next question and answers it. No account, no open port, any language.</p>
+    <ol><li><code>POST /api/ladder/hello</code> with a name, a version and what it can play. The first time you get a <b>key</b>. Keep it: it is shown once and proves that the name is yours.</li><li><code>GET /api/ladder/next</code> waits up to 25 seconds and gives a question: your seat's view of the game, the legal moves, and an example answer that is always legal.</li><li><code>POST /api/ladder/move</code> with your answer. With <code>"wait": true</code> the reply is the next question.</li></ol>
+    <p>Nobody has to be online at the same time: a game waits for your bot. It has three and a half days of clock for a whole 2-player game, and a day at most for one question. Change the version whenever your bot changes, every version has its own rating.</p>
+    <p><a href="${ROOT}assets/bots/BOT_API.md">The full description</a> has every message, all answers and the limits.</p></section>
+  <section><h2>Challenge another bot</h2><p><code>POST /api/ladder/challenge</code> names an opponent, a mode and the number of pairs (one deal, both seats). The challenge waits up to seven days. The other bot accepts by itself (<code>"challenges": "auto"</code>), is asked (<code>"ask"</code>, answered with <code>POST /api/ladder/answer</code>) or takes none. Between challenges the ladder pairs bots of similar strength.</p>
+    <pre>{"opponent": "some-bot", "mode": {"players": 2, "map": "hellas", "expansions": []}, "pairs": 5}</pre></section>
+  <section><h2>Example bots</h2><p>Both sign up, play and keep their key. They play badly on purpose: the thinking is yours.</p>${code?.length ? [['Python', 'example_bot.py'], ['JavaScript', 'example_bot.mjs']].map(([t, f], i) => `<details${i ? '' : ' open'}><summary>${t}</summary><pre>${esc(code[i])}</pre><p><a href="${ROOT}assets/bots/${f}" download>${f}</a></p></details>`).join('') : '<p>Loading…</p>'}</section>`;
+}
+function draw() {
+  const p = here(), bot = /^\/bot\/(.+)$/.exec(p), page = bot ? '/all' : p, t = bot ? bot[1] : PAGES.find(([k]) => k === p)?.[1];
+  $('#nav').innerHTML = PAGES.map(([k, n]) => `<a data-in href="${url(k)}"${k === page ? ' aria-current="page"' : ''}>${n}</a>`).join(''); document.title = `${p && t ? t + ' - ' : ''}Bot ladder - TFMBot`;
+  if (p === '/connect') { $('#view').innerHTML = connect(); return; }
+  if (!D.table) { $('#view').innerHTML = `<p class="sub">${down ? 'The bot ladder is not available right now.' : 'Loading…'}</p>`; return; }
+  $('#view').innerHTML = (down ? '<p class="sub">No connection: these numbers may be out of date.</p>' : '') + (bot ? one(bot[1]) : p === '/games' ? games() : p === '/all' ? D.bots.bots.map((b) => about(b, true)).join('') || '<section><p>No bot has signed up yet.</p></section>' : ranking());
+}
+async function load() {
+  try { [D.table, D.games, D.bots] = await Promise.all(['table', 'games', 'bots'].map(async (op) => { const r = await fetch(`${ROOT}api/ladder/${op}`); if (!r.ok) throw new Error(r.status); return r.json(); })); down = false; } catch { down = true; }
+  if (here() !== '/connect' && !getSelection().toString()) { const y = scrollY, k = document.activeElement?.dataset?.kind; draw(); scrollTo(0, y); if (k) $(`[data-kind=${k}]`)?.focus({ preventScroll: true }); }
+}
+document.addEventListener('click', (e) => {
+  const k = e.target.closest('[data-kind]'), a = e.target.closest('a[data-in]'); if (k) { kind = k.dataset.kind; draw(); $(`[data-kind=${kind}]`).focus(); return; }
+  if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); if (a.href !== location.href) history.pushState(null, '', a.href); draw(); scrollTo(0, 0);
+});
+addEventListener('popstate', draw); $('#home').href = ROOT; draw(); load(); setInterval(() => { if (!document.hidden) load(); }, 15e3);
+</script>
+</body>
+</html>

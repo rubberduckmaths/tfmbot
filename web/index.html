@@ -43,6 +43,26 @@
     };
     try { Object.defineProperty(window, 'localStorage', { value: mem, configurable: true }); } catch (e) {}
   })();
+  // tfmbot.com/experimental (3-5 players): the same origin as the main site, so its storage is kept apart -- every key
+  // under "exp." -- and its saves, stats and settings never reach the main 2-player client (or the other way round)
+  (function () {
+    if (!/^\/experimental(\/|$)/.test(location.pathname)) return;
+    self.TFM_EXP = true;
+    var L = window.localStorage, P = 'exp.', own = function () {
+      var ks = [];
+      for (var i = 0; i < L.length; i++) { var k = L.key(i); if (k != null && k.indexOf(P) === 0) ks.push(k.slice(P.length)); }
+      return ks;
+    };
+    var ns = {
+      getItem: function (k) { return L.getItem(P + k); },
+      setItem: function (k, v) { L.setItem(P + k, v); },
+      removeItem: function (k) { L.removeItem(P + k); },
+      clear: function () { own().forEach(function (k) { L.removeItem(P + k); }); },
+      key: function (i) { var ks = own(); return i < ks.length ? ks[i] : null; },
+      get length() { return own().length; }
+    };
+    try { Object.defineProperty(window, 'localStorage', { value: ns, configurable: true }); } catch (e) {}
+  })();
 </script>
 <!-- asset manifest -->
 <script>
@@ -119,6 +139,7 @@
   <aside id="actions">
     <section id="turnbox"></section>
     <section class="blk" id="sp-blk"><h3 data-i18n="panel.sp">Standard projects</h3><div id="sps"></div></section>
+    <section class="blk hidden" id="col-blk"><h3><span data-i18n="panel.col">Colonies</span> <small id="colfleet"></small></h3><div id="cols"></div></section>
     <section class="blk" id="blue-blk"><h3 data-i18n="panel.blue">Card actions</h3><div id="blues"></div></section>
     <section class="blk" id="ms-blk"><h3><span data-i18n="panel.ms">Milestones</span> <small data-i18n="panel.msCost">(8 M€, 5 VP)</small></h3><div id="mss"></div></section>
     <section class="blk" id="aw-blk"><h3><span data-i18n="panel.aw">Awards</span> <small id="awcost"></small></h3><div id="aws"></div></section>
@@ -136,6 +157,7 @@
     <div class="ctl">
       <button id="btn-undo" class="ghost" disabled data-i18n="btn.undo">↶ Undo</button>
       <button id="btn-confirm" class="primary hidden" data-i18n="btn.confirmTurn">Confirm turn ▸</button>
+      <button id="btn-skip" class="ghost hidden" data-i18n-title="skip.title" title="Show the other moves of this generation at once (they are in the log)"></button>
       <span id="turnend"></span>
       <button id="btn-acts" class="ghost hidden"></button>
       <button id="btn-hint" class="ghost" data-i18n-title="hint.title" title="Ask TFMBot what it would do">💡</button>
@@ -194,6 +216,75 @@
   <div id="flyer"></div>
 </div>
 
+<!-- the full-screen title and the in-game menu (js/app/title.js) -->
+<div id="title" class="hidden"></div>
+<div id="gamemenu" class="hidden"></div>
+<script>self.TFM_TITLE_STR = /*TFM_TITLE_STR*/null;</script>
+<script>
+  // a visit that begins at the title (app.js titleEarly: no game in progress, or one left for the
+  // title; no link into a game) sees the title's Mars at once -- the loading screen shows its still, not its bar, until the
+  // app script has loaded and opens the title in its place (the same frame: the video's poster, under the same shade)
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search), L = window.localStorage;
+      // the title's Mars drawn live (app/title.js marsLive): a large screen with a mouse, a worker that can draw, and not a computer that
+      // could not run it in two visits of the last day, or draws in software. The one rule for this first still and for title.js (?mars=force / off: tests)
+      self.TFM_MARS_OK = function () {
+        try {
+          // (two visits within the last day it could not run in: steady.js Memory.repeated)
+          var twice = function () { try { var v = JSON.parse(L.getItem('marsVisits')).v.filter(function (y) { return Date.now() - y.t < 936e5; }); return v.length > 1 && v[v.length - 1].t - v[0].t > 6e5; } catch (e) { return false; } };
+          var f = q.get('mars'), n = navigator, M = function (s) { return matchMedia(s).matches; };
+          if (f === 'off' || !('transferControlToOffscreen' in HTMLCanvasElement.prototype) || M('(prefers-reduced-motion: reduce)')) return false;
+          if (f === 'force') return true;
+          return M('(min-width: 1200px) and (min-height: 650px) and (hover: hover) and (pointer: fine)') && !(n.connection && n.connection.saveData)
+            && (n.deviceMemory || 8) >= 4 && (n.hardwareConcurrency || 8) >= 4 && Date.now() - (+L.getItem('marsSoft') || 0) > 7 * 864e5 && !twice();
+        } catch (e) { return false; }
+      };
+      if (['replay', 'tutorial', 'seed', 'new', 'map', 'gallery', 'mp'].some(function (k) { return q.has(k); })) return;
+      var sv = L.getItem('tfmweb.save');   // (a finished game is no game to go back to: app.js loadSave)
+      if (sv && !/"over":true/.test(sv) && L.getItem('tfmweb.atTitle') !== '1' && !q.has('account') && !q.has('lobby') && !/^#verify=/.test(location.hash)) return;   // (?account, ?lobby, #verify=: app.js acctQ, verifyQ)
+      // (the title's still: red Mars where it comes alive, else the terraformed one -- title.js titleBackdrop)
+      var pf = self.TFM_MARS_OK() ? 'mars_tl_poster.jpg' : 'mars_poster.jpg';
+      var A = self.TFM_ASSETS, h = A && A['title/' + pf], el = document.getElementById('title');
+      el.innerHTML = '<img class="t-video" alt="" aria-hidden="true" src="' + (h ? 'v/' + h + '/' + pf : 'assets/title/' + pf) + '"><div class="t-bg" aria-hidden="true"></div>';
+      el.dataset.view = 'home'; el.classList.remove('hidden');
+      // the live Mars starts here, with the page (its worker, over the still; title.js marsLive takes it over). Production only: self.TFM_M
+      if (self.TFM_M && self.TFM_MARS_OK()) try {
+        var mc = document.createElement('canvas'), mw = new Worker(self.TFM_M, { type: 'module' }), mo, mq = [];
+        var mu = function (p) { return new URL('v/' + A[p] + '/' + p.split('/').pop(), location.href).href; };
+        mc.className = 't-video t-turn'; el.insertBefore(mc, el.querySelector('.t-bg')); mo = mc.transferControlToOffscreen();
+        mw.onmessage = function (e) { mq.push(e.data); if (e.data.t === 'shown') mc.classList.add('on'); };
+        mw.postMessage({ t: 'start', canvas: mo, at: 0, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1, force: q.get('mars') === 'force', urls: { map: mu('maps/tharsis/globe.webp'), h: mu('maps/tharsis/globe_h.webp') } }, [mo]);
+        self.TFM_MARS = { w: mw, c: mc, q: mq };
+      } catch (e) {}
+      // the menu with it, at once: the same markup title.js titleHome
+      // makes (English: its strings put here by tools/build_dist.mjs from web/i18n/en.json; other languages wait for the app).
+      // A choice made before the app is up is kept (TFM_TITLE_PICK) and carried out as soon as the app's own menu replaces this
+      var S = self.TFM_TITLE_STR, lang = '';
+      try { lang = q.get('lang') || L.getItem('lang') || ''; } catch (e) {}
+      if (!lang) lang = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
+      if (S && /^en\b/i.test(lang) && !q.has('account') && !q.has('lobby') && !/^#verify=/.test(location.hash)) {
+        var x = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+        var game = !!sv && !/"over":true/.test(sv), gen = 0;
+        if (game) try { var hs = JSON.parse(sv).hist || []; for (var i = 0; i < hs.length; i++) if (hs[i] && hs[i].gen > 0 && hs[i].vp && hs[i].gen > gen) gen = hs[i].gen; } catch (e) {}
+        var it = function (k, cls, label, sub) { return '<button type="button" class="t-item ' + cls + '" data-k="' + k + '"><b>' + x(label) + '</b>' + (sub ? '<small>' + x(sub) + '</small>' : '') + '</button>'; };
+        var m = '<div class="t-wrap t-home"><div class="t-brand"><h1 id="title-h">TFMBot</h1><p>' + x(S['title.tagline']) + '</p></div><nav class="t-menu" aria-label="' + x(S['title.menu']) + '">';
+        if (game) m += it('cont', 't-first t-cont', S['title.continue'], gen ? S['title.continueSub'].replace('{gen}', gen) : S['title.continueSaved']);
+        m += it('play', (game ? '' : 't-first ') + 't-play primary', S['start.play'], S['title.quickSub'] + (game ? ' \u2014 ' + S['title.replaces'] : ''));
+        m += it('new', '', S['title.newGame'], S['start.customDesc']) + it('mp', '', S['start.mp'], S['start.mpDesc']) + it('bots', '', S['start.bots'] || 'Bots', S['start.botsDesc'] || 'The bot ladder: programs play each other. See the ranking or connect your own.') + it('tut', '', S['start.tutorial'], S['start.tutorialDesc'])
+          + it('acct', '', S['start.account'], S['start.accountDesc']) + it('set', '', S['title.settings'], S['title.settingsDesc']);
+        m += '</nav><p class="t-note">' + x(S['start.noAccount']) + '</p><div class="t-foot mapfoot">' + S['foot.html'] + '</div></div>';
+        el.insertAdjacentHTML('beforeend', m);
+        el.addEventListener('click', function (ev) {
+          var b = !self.TFM_TITLE_APP && ev.target.closest && ev.target.closest('.t-item[data-k]');
+          if (b && b.getAttribute('data-k') === 'bots') { location.href = new URL('../bots', new URL(document.querySelector('meta[name="tfmbot-api"]').content || 'api/', location.href)).href; return; }
+          if (b && !self.TFM_TITLE_PICK) { self.TFM_TITLE_PICK = b.getAttribute('data-k'); b.style.borderColor = '#ffb36b'; }
+        });
+      }
+      document.documentElement.classList.add('title-pre');
+    } catch (e) {}
+  })();
+</script>
 <div id="boot">
   <div class="boot-sky" aria-hidden="true"><div class="boot-orbit p back"></div><div class="boot-orbit d back"></div><div class="boot-mars"><img src="assets/mars_disc.jpg" alt=""></div><div class="boot-orbit p front"></div><div class="boot-orbit d front"></div><i class="boot-moon p back"></i><i class="boot-moon d back"></i><i class="boot-moon p front"></i><i class="boot-moon d front"></i></div>
   <div class="boot-inner">

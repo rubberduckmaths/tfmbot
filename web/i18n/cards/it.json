@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Conferenza dell'Olympus",
-  "desc": "Quando giochi un tag Scienza, incluso questo, aggiungi una risorsa scienza a questa carta, oppure rimuovine una per pescare una carta."
+  "effects": [
+   "Quando giochi un tag Scienza, incluso questo, aggiungi una risorsa scienza a questa carta, oppure rimuovine una per pescare una carta."
+  ]
  },
  "Physics Complex": {
   "name": "Complesso di Fisica",
@@ -335,8 +337,7 @@
   "desc": "Aumenta di 1 la tua produzione di M€ per ogni tag Spazio dei tuoi AVVERSARI."
  },
  "Trans-Neptune Probe": {
-  "name": "Sonda Transnettuniana",
-  "desc": "Una sonda per lo spazio profondo: vale 1 PV."
+  "name": "Sonda Transnettuniana"
  },
  "Tropical Resort": {
   "name": "Resort Tropicale",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Uccelli",
-  "desc": "Riduci di 2 la produzione di piante di qualsiasi giocatore. 1 PV per ogni animale su questa carta.",
+  "desc": "Riduci di 2 la produzione di piante di qualsiasi giocatore.",
   "actions": [
    "Aggiungi un animale a questa carta."
   ],

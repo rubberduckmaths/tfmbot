@@ -1,4 +1,4 @@
-// replay_annot.js -- "Annotate" in the replay bar (owner): TFMBot reviews every decision the player made in the game
+// replay_annot.js -- "Annotate" in the replay bar: TFMBot reviews every decision the player made in the game
 // (server: /api/replay/<id>/annot -> tools/annot_job.mjs; computed once per replay and kept with it, never again) and
 // the decisions furthest from its own choice, in win chance, are marked on the timeline: the first 5, then the next 5
 // on each press, 20 at most -- all at once when there are fewer than 20. A move TFMBot preferred that the player made
@@ -20,15 +20,17 @@ export class ReplayAnnot {
     this.btn = b;
     return b;
   }
-  url() { return apiUrl(`replay/${encodeURIComponent(this.rp.id)}/annot`); }
-  async press() {
+  url(redo) { return apiUrl(`replay/${encodeURIComponent(this.rp.id)}/annot${redo ? '?redo=1' : ''}`); }
+  // redo: a new review of a replay whose stored notes an earlier TFMBot made (chip(), below)
+  async press(redo) {
     this.rp.pause();                                      // (owner: the replay stops while its review is asked for)
-    if (this.data) return this.more();
+    if (this.data && !redo) return this.more();
     if (this.busy) return;
     this.busy = true;
     try {
-      let j = await this.ask('POST');
+      let j = await this.ask('POST', redo);
       if (j?.top) return this.got(j);
+      if (j?.why === 'mode') return this.noMode();
       // not there yet: a popup that says it takes a while, with the job's progress, until it is done
       const A = this.rp.app;
       A.modal((box) => {
@@ -47,14 +49,29 @@ export class ReplayAnnot {
         this.progress(j);
         if (!j || j.state === 'failed' || j.state === 'none' || this.stop) break;
         await new Promise((r) => setTimeout(r, 2000));
-        j = await this.ask('GET');
+        j = await this.ask('GET', redo);
         if (j?.top) { A.closeModal(); return this.got(j); }
+        if (j?.why === 'mode') { A.closeModal(); return this.noMode(); }
       }
       if (j?.state === 'failed' || j?.state === 'none' || !j) this.progress({ state: 'failed' });
     } finally { this.busy = false; }
   }
-  async ask(method) {
-    try { const r = await fetch(this.url(), { method }); return r.ok || r.status === 429 || r.status === 503 ? await r.json() : null; } catch { return null; }
+  // no new notes in a mode the new AI does not play yet (stored ones of an earlier TFMBot stay)
+  noMode() { this.chipBtn?.remove(); if (!this.data) { this.btn.disabled = true; this.btn.title = t('rp.modeNA'); } this.rp.app.toast(t('rp.modeNA')); }
+  // notes an earlier TFMBot made: a label above the bar, and a new review by the current one
+  chip() {
+    this.chipEl?.remove(); this.chipEl = this.chipBtn = null;
+    if (!this.data || this.data.engine === 'l2s' || this.data.engine === 'x') return;
+    const c = this.chipEl = h('div', 'rpold', `<span>${esc(t('rp.annot.old'))}</span>`);
+    const b = this.chipBtn = h('button', 'ghost', esc(t('rp.annot.redo')));
+    b.type = 'button'; b.onclick = (e) => { e.stopPropagation(); this.press(true); };
+    c.appendChild(b);
+    $('#rpbar')?.appendChild(c);
+    this.chipPlace();
+  }
+  chipPlace() { if (this.chipEl) this.chipEl.style.bottom = `calc(100% + ${6 + (innerWidth < 900 ? 15 : 20) * Math.max(0, ...this.marks.map((o) => o.lvl))}px)`; }   // (over the stacked markers)
+  async ask(method, redo) {
+    try { const r = await fetch(this.url(redo), { method }); return r.ok || r.status === 429 || r.status === 503 ? await r.json() : null; } catch { return null; }
   }
   progress(j) {
     if (!this.ptext) return;
@@ -69,16 +86,20 @@ export class ReplayAnnot {
     // each the noise between two identical positions' searches -- anonymous feedback 10-19, "AI Central v AI Central")
     const same = (a, b) => JSON.stringify([].concat(a ?? []).slice().sort()) === JSON.stringify([].concat(b ?? []).slice().sort());
     if (Array.isArray(j?.top)) j.top = j.top.filter((x) => !(x.bestOpt != null && x.humanOpt != null && same(x.bestOpt, x.humanOpt) && same(x.bestBuys, x.humanBuys ?? x.bestBuys)));
+    // (a new review replaces the earlier one's marks as a whole: never the two in one view)
+    for (const m of this.marks) m.el.remove();
+    this.marks = []; this.shown = 0; this.btn.classList.remove('done');
     this.data = j;
-    if (!j.top?.length) { this.rp.app.toast(t('rp.annot.none')); this.btn.disabled = true; return; }
+    if (!j.top?.length) { this.rp.app.toast(t('rp.annot.none')); this.btn.disabled = true; return this.chip(); }
     this.more();
   }
-  // the next batch of markers (5), up to all of them (20 at most); fewer than 20 in all: all of them at once (owner)
+  // the next batch of markers (5), up to all of them (20 at most); fewer than 20 in all: all of them at once
   more() {
     const top = this.data.top.slice(0, CAP), from = this.shown, to = top.length < CAP ? top.length : Math.min(top.length, from + BATCH);
     if (from >= to) return;
     for (let k = from; k < to; k++) this.mark(top[k], k + 1);
     this.shown = to;
+    this.chip();
     this.rp.decPlace?.();                                 // (an open dialog step stops above the stacked markers)
     this.rp.app.toast(t('rp.annot.shown', { a: from + 1, b: to, n: top.length }));
     if (this.shown >= top.length) { this.btn.title = t('rp.annot.all', { n: top.length }); this.btn.classList.add('done'); }
@@ -89,11 +110,18 @@ export class ReplayAnnot {
     if (!this.data) return;
     this.marks = [];
     this.data.top.slice(0, this.shown).forEach((x, k) => this.mark(x, k + 1));
+    this.chipPlace();
     this.rp.decPlace?.();
   }
   // what TFMBot preferred at that decision, in words (the app's own move texts)
   words(x) {
     const A = this.rp.app, pct = (v) => Math.round((v || 0) * 100);
+    // (a mode without win chances: each choice with how likely TFMBot was to take it)
+    if (x.pref) {
+      const pick = x.bestOpt !== undefined, W = (act, o, buys, vs) => (pick ? this.optText(x, o, buys, vs) : act ? A.actText(act) : '?');
+      const s = (v) => (pct(v) < 1 ? '< 1 %' : `${pct(v)} %`);
+      return { pick: true, pref: true, gen: x.gen, gain: null, best: `${W(x.best, x.bestOpt, x.bestBuys, x.humanBuys)} · ${s(x.shareBest)}`, you: `${W(x.human, x.humanOpt, x.humanBuys, x.bestBuys)} · ${s(x.shareHuman)}` };
+    }
     if (x.bestOpt !== undefined) {
       return { pick: true, best: this.optText(x, x.bestOpt, x.bestBuys, x.humanBuys), you: this.optText(x, x.humanOpt, x.humanBuys, x.bestBuys), gen: x.gen, gain: pct(x.score) };
     }
@@ -144,17 +172,17 @@ export class ReplayAnnot {
     const m = h('button', 'rpann', String(rank));
     m.type = 'button';
     m.style.left = `${(pos / span) * 100}%`;
-    m.title = (w.pick ? [t('rp.annot.head', { r: rank, g: w.gen }), t('rp.dec.bot', { list: w.best }), t('rp.annot.you', { act: w.you }), t('rp.annot.gain', w)].join(' · ')
+    m.title = (w.pick ? [t('rp.annot.head', { r: rank, g: w.gen }), t('rp.dec.bot', { list: w.best }), t('rp.annot.you', { act: w.you }), ...(w.pref ? [] : [t('rp.annot.gain', w)])].join(' · ')
       : t('rp.annot.mark', w)) + (x.playedGen ? ' ' + t('rp.annot.later', { g: x.playedGen }) : '');
     if (x.playedGen) m.classList.add('later');
     m.onclick = async (e) => {
       e.stopPropagation();
       await rp.seek(pos, false);                          // (paused: playing on would close the box at the next move)
-      const head = `🔎 ${esc(t('rp.annot.head', { r: rank, g: w.gen }))}`, gain = esc(t('rp.annot.gain', { gain: w.gain })) + (x.playedGen ? `<br>${esc(t('rp.annot.later', { g: x.playedGen }))}` : '');
+      const head = `🔎 ${esc(t('rp.annot.head', { r: rank, g: w.gen }))}`, gain = (w.pref ? '' : esc(t('rp.annot.gain', { gain: w.gain }))) + (x.playedGen ? `${w.pref ? '' : '<br>'}${esc(t('rp.annot.later', { g: x.playedGen }))}` : '');
       const bot = esc(w.pick ? t('rp.dec.bot', { list: w.best }) : t('rp.annot.bot', { act: w.best, share: w.share })), you = esc(t('rp.annot.you', { act: w.you }));
       // a dialog step (draft, research, setup): said in the dialog's foot, TFMBot's cards tagged in it (a box over the
       // board would sit behind the dialog)
-      if (rp.decBox?.isConnected && rp.decI === rp.tv()) return this.inDialog(x, [head, bot, you, gain], rank);
+      if (rp.decBox?.isConnected && rp.decI === rp.tv()) return this.inDialog(x, [head, bot, you, gain].filter(Boolean), rank);
       rp.hintBox(head, [`<div class="hbrow"><span>${bot}</span></div>`, `<div class="hbrow rp-you"><span>${you}</span></div>`], gain);
       $('#hintbox')?.appendChild(this.fbButton(x, rank));
     };

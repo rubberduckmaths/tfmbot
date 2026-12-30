@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olimp konfransı",
-  "desc": "Bu da daxil olmaqla, elm nişanı oynayanda ya bu karta elm resursu əlavə edin, ya da bu kartdan elm resursu çıxarıb kart çəkin."
+  "effects": [
+   "Bu da daxil olmaqla, elm nişanı oynayanda ya bu karta elm resursu əlavə edin, ya da bu kartdan elm resursu çıxarıb kart çəkin."
+  ]
  },
  "Physics Complex": {
   "name": "Fizika kompleksi",
@@ -335,8 +337,7 @@
   "desc": "RƏQİBLƏRİNİZİN hər kosmos nişanı üçün M€ istehsalınızı 1 pillə artırın."
  },
  "Trans-Neptune Probe": {
-  "name": "Transneptun zondu",
-  "desc": "Dərin kosmos zondu: 1 xal dəyərindədir."
+  "name": "Transneptun zondu"
  },
  "Tropical Resort": {
   "name": "Tropik kurort",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Quşlar",
-  "desc": "İstənilən oyunçunun bitki istehsalını 2 pillə azaldın. Bu kartdakı hər heyvan üçün 1 xal.",
+  "desc": "İstənilən oyunçunun bitki istehsalını 2 pillə azaldın.",
   "actions": [
    "Bu karta bir heyvan əlavə edin."
   ],

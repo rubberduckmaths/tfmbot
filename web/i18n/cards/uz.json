@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olimp konferensiyasi",
-  "desc": "Fan belgisini (shu karta ham kiradi) oʻynaganingizda yo bu kartaga ilmiy resurs qoʻshing, yo bu kartadan ilmiy resursni olib tashlab, karta oling."
+  "effects": [
+   "Fan belgisini (shu karta ham kiradi) oʻynaganingizda yo bu kartaga ilmiy resurs qoʻshing, yo bu kartadan ilmiy resursni olib tashlab, karta oling."
+  ]
  },
  "Physics Complex": {
   "name": "Fizika majmuasi",
@@ -335,8 +337,7 @@
   "desc": "RAQIBLARINGIZNING har bir kosmos belgisi uchun M€ ishlab chiqarishingizni 1 pogʻonaga oshiring."
  },
  "Trans-Neptune Probe": {
-  "name": "Transneptun zondi",
-  "desc": "Chuqur kosmos zondi: 1 ochko beradi."
+  "name": "Transneptun zondi"
  },
  "Tropical Resort": {
   "name": "Tropik kurort",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Qushlar",
-  "desc": "Istalgan oʻyinchining oʻsimlik ishlab chiqarishini 2 pogʻonaga kamaytiring. Bu kartadagi har bir hayvon uchun 1 ochko.",
+  "desc": "Istalgan oʻyinchining oʻsimlik ishlab chiqarishini 2 pogʻonaga kamaytiring.",
   "actions": [
    "Bu kartaga hayvon qoʻshing."
   ],

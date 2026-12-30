@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olinpoko konferentzia",
-  "desc": "Zientzia-etiketa bat jokatzen duzunean, hau barne, gehitu zientzia-baliabide bat karta honi, edo kendu zientzia-baliabide bat karta honetatik karta bat ateratzeko."
+  "effects": [
+   "Zientzia-etiketa bat jokatzen duzunean, hau barne, gehitu zientzia-baliabide bat karta honi, edo kendu zientzia-baliabide bat karta honetatik karta bat ateratzeko."
+  ]
  },
  "Physics Complex": {
   "name": "Fisika-konplexua",
@@ -335,8 +337,7 @@
   "desc": "Igo zure M€ ekoizpena maila 1 zure AURKARIEK duten espazio-etiketa bakoitzeko."
  },
  "Trans-Neptune Probe": {
-  "name": "Neptunoz haraindiko zunda",
-  "desc": "Espazio sakoneko zunda bat: GP 1 balio du."
+  "name": "Neptunoz haraindiko zunda"
  },
  "Tropical Resort": {
   "name": "Estazio tropikala",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Txoriak",
-  "desc": "Jaitsi edozein landare-ekoizpen 2 maila. GP 1 karta honetako animalia bakoitzeko.",
+  "desc": "Jaitsi edozein landare-ekoizpen 2 maila.",
   "actions": [
    "Gehitu animalia bat karta honi."
   ],

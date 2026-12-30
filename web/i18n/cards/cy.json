@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Cynhadledd Olympus",
-  "desc": "Pan fyddwch chi'n chwarae tag gwyddoniaeth, gan gynnwys hwn, naill ai ychwanegwch adnodd gwyddoniaeth at y cerdyn hwn, neu tynnwch adnodd gwyddoniaeth oddi ar y cerdyn hwn i dynnu cerdyn."
+  "effects": [
+   "Pan fyddwch chi'n chwarae tag gwyddoniaeth, gan gynnwys hwn, naill ai ychwanegwch adnodd gwyddoniaeth at y cerdyn hwn, neu tynnwch adnodd gwyddoniaeth oddi ar y cerdyn hwn i dynnu cerdyn."
+  ]
  },
  "Physics Complex": {
   "name": "Cyfadeilad ffiseg",
@@ -335,8 +337,7 @@
   "desc": "Cynyddwch eich cynhyrchiant M€ 1 cam am bob tag gofod sydd gan eich GWRTHWYNEBWYR."
  },
  "Trans-Neptune Probe": {
-  "name": "Chwiliedydd traws-Neifion",
-  "desc": "Chwiliedydd gofod dwfn: gwerth 1 PB."
+  "name": "Chwiliedydd traws-Neifion"
  },
  "Tropical Resort": {
   "name": "Cyrchfan drofannol",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Adar",
-  "desc": "Lleihewch gynhyrchiant planhigion unrhyw chwaraewr 2 gam. 1 PB am bob anifail ar y cerdyn hwn.",
+  "desc": "Lleihewch gynhyrchiant planhigion unrhyw chwaraewr 2 gam.",
   "actions": [
    "Ychwanegwch anifail at y cerdyn hwn."
   ],

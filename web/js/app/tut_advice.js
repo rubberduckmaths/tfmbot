@@ -5,9 +5,10 @@
 import { t, has as tHas, tj, tagName } from '../i18n.js';
 import { TAGS, cardActions, cardEffects, cardName, cardProd } from '../cards/cards.js';
 import { esc } from '../dom.js';
-import { AK } from '../protocol.js';
-import { maName, resName, spName } from './shared.js';
+import { AK, SP_WGT } from '../protocol.js';
+import { maName, maSlot, resName, spName } from './shared.js';
 import { asset, assetHtml } from '../assets.js';
+import { reqMetX } from './xview.js';
 
 // (a tutorial text can show the game's icons: src="assets/..." in the language bundles, given their hashed URLs here)
 export const tt = (key, p) => assetHtml(t('tut.' + key, p));
@@ -34,7 +35,7 @@ export function facts(card) {
     card, type: card.type, cost: card.cost, tags: (card.tags || []).map((i) => TAGS[i]),
     prod, prodUp: prod.some(([, n]) => typeof n !== 'number' || n > 0), prodDown: prod.filter(([, n]) => typeof n === 'number' && n < 0),
     stock, temp: g.temperature || 0, oxy: g.oxygen || 0, ocean: card.ocean ? card.ocean.count || 1 : 0,
-    city: !!card.city, greenery: !!card.greenery, draw: typeof card.draw === 'number' ? card.draw : card.draw ? 1 : 0, tr: typeof card.tr === 'number' ? card.tr : 0,
+    city: !!card.city, greenery: !!card.greenery, draw: typeof card.draw === 'number' ? card.draw : card.draw ? card.draw.keep ?? card.draw.count ?? 1 : 0, tr: typeof card.tr === 'number' ? card.tr : 0,
     vp: card.hasvp && card.vp ? card.vp : 0, vpVar: !!(card.hasvp && !card.vp) || !!card.vpText,
     req: card.req || [], actions: cardActions(card), effects: cardEffects(card), atk: card.atk || [], rmv: card.rmv || [],
   };
@@ -50,6 +51,14 @@ export function reqWords(q) {
   if ('production' in q) return tt('req.prod', { res: t('req.res.' + q.production) });
   if ('greeneries' in q) return tt('req.greeneries', { n: q.count });
   if ('cities' in q) return tt('req.cities', { n: q.count });
+  if ('colonies' in q) return tt(q.max ? 'req.coloniesMax' : 'req.colonies', { n: q.colonies });
+  // Venus Next / Turmoil
+  if ('venus' in q) return tt(q.max ? 'req.venusMax' : 'req.venusMin', { n: q.venus });
+  if ('floaters' in q) return tt('req.floaters', { n: q.floaters });
+  if ('tr' in q) return tt('req.tr', { n: q.tr });
+  if ('party' in q) return tt('req.party', { party: t('party.' + q.party) });
+  if ('chairman' in q) return tt(q.chairman === 'neutral' ? 'req.chairmanNeutral' : 'req.chairman');
+  if ('partyLeader' in q) return tt('req.partyLeader', { n: q.partyLeader });
   return '';
 }
 // is a requirement met in this view (null: can't tell)
@@ -59,7 +68,7 @@ export function reqMet(q, v) {
   if ('oxygen' in q) return cmp(v.oxy, q.oxygen);
   if ('oceans' in q) return cmp(v.oceans, q.oceans);
   if ('tag' in q) { const i = TAGS.indexOf(q.tag); return i >= 0 ? me.tags[i] >= (q.count || 1) : null; }
-  return null;
+  return reqMetX(q, v, null) ?? null;      // Venus Next / Turmoil kinds (xview.js; no card data here: a floater count can't be told)
 }
 
 // what a card does, in short plain phrases: ["+2 M€ production", "place an ocean tile", ...]
@@ -158,13 +167,13 @@ export function actionReasons(a, v, db, legal) {
   const st = stage(v), me = v.players[v.human];
   switch (a.k) {
     case AK.PLAY: return cardReasons(db.get(a.card), v, db);
-    case AK.SP: return [tt('why.sp.' + a.sp, { n: me.res[0] }) , st === 'late' ? tt('why.spLate') : ''].filter(Boolean);
+    case AK.SP: return a.sp >= SP_WGT ? [] : [tt('why.sp.' + a.sp, { n: me.res[0] }) , st === 'late' ? tt('why.spLate') : ''].filter(Boolean);
     case AK.PLANTS: return [tt('why.plants')];
     case AK.HEAT: return [tt('why.heat')];
     case AK.MS: return [tt('why.ms')];
     case AK.AW: {
       // the award's standings now: your count against TFMBot's
-      const w = (v.aw || [])[a.ma % 5], mine = w?.v?.[v.human] ?? 0, theirs = Math.max(0, ...(w?.v || []).filter((x, p) => p !== v.human));
+      const w = (v.aw || [])[maSlot(a.ma, v)], mine = w?.v?.[v.human] ?? 0, theirs = Math.max(0, ...(w?.v || []).filter((x, p) => p !== v.human));
       return [tt('why.aw'), tt(mine > theirs ? 'why.awLead' : mine === theirs ? 'why.awTie' : 'why.awBehind', { a: mine, b: theirs })];
     }
     case AK.BLUE: { const c = db.get(a.card), k = 'tut.why.blue.' + c.name; return [tHas(k) ? t(k) : tt('why.blue', { card: esc(cardName(c)) })]; }
@@ -183,11 +192,11 @@ export function actionReasons(a, v, db, legal) {
 export function actionWords(a, v, db) {
   switch (a.k) {
     case AK.PLAY: return tt('act.play', { card: esc(db.lname(a.card)) });
-    case AK.SP: return tt('act.sp', { sp: esc(spName(a.sp)) });
+    case AK.SP: return a.sp >= SP_WGT ? esc(t(`wgt.${a.sp - SP_WGT}`)) : tt('act.sp', { sp: esc(spName(a.sp)) });
     case AK.PLANTS: return tt('act.plants');
     case AK.HEAT: return tt('act.heat');
-    case AK.MS: return tt('act.ms', { ms: esc(maName(v.ms[a.ma % 5]?.name || '')) });
-    case AK.AW: return tt('act.aw', { aw: esc(maName(v.aw[a.ma % 5]?.name || '')) });
+    case AK.MS: return tt('act.ms', { ms: esc(maName(v.ms[maSlot(a.ma, v)]?.name || '')) });
+    case AK.AW: return tt('act.aw', { aw: esc(maName(v.aw[maSlot(a.ma, v)]?.name || '')) });
     case AK.BLUE: return tt('act.blue', { card: esc(db.lname(a.card)) });
     case AK.PASS: return tt('act.pass');
     case AK.END: return tt('act.end');

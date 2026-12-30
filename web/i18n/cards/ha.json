@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Taron Olympus",
-  "desc": "Idan ka buga alamar kimiyya, har da wannan, ko dai ka ƙara albarkatun kimiyya a kan wannan katin, ko ka cire albarkatun kimiyya daga wannan katin don ɗaukar kati."
+  "effects": [
+   "Idan ka buga alamar kimiyya, har da wannan, ko dai ka ƙara albarkatun kimiyya a kan wannan katin, ko ka cire albarkatun kimiyya daga wannan katin don ɗaukar kati."
+  ]
  },
  "Physics Complex": {
   "name": "Cibiyar Kimiyyar Lissafi",
@@ -335,8 +337,7 @@
   "desc": "Ƙara samar da M€ naka da mataki 1 ga kowace alamar sararin samaniya da ABOKAN KARAWARKA suke da ita."
  },
  "Trans-Neptune Probe": {
-  "name": "Jirgin Bincike na Bayan Neptune",
-  "desc": "Jirgin binciken sararin samaniya mai nisa: yana da ƙimar maki 1."
+  "name": "Jirgin Bincike na Bayan Neptune"
  },
  "Tropical Resort": {
   "name": "Wurin Shaƙatawa na Wurare Masu Zafi",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Tsuntsaye",
-  "desc": "Rage samar da tsirrai na kowane ɗan wasa da mataki 2. Maki 1 ga kowace dabba a kan wannan katin.",
+  "desc": "Rage samar da tsirrai na kowane ɗan wasa da mataki 2.",
   "actions": [
    "Ƙara dabba a kan wannan katin."
   ],

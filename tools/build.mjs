@@ -87,6 +87,9 @@ const vendorPlugin = { name: 'vendor', setup(b) {
 // ---- the worker (the engine glue + session layer), relative URLs from its own folder
 const workerRel = emit('worker.js', out1(await build({ ...esb, entryPoints: [path.join(WEB, 'js/worker.js')], define: { __WASM_URL__: JSON.stringify(`../${wasmRel.slice(2)}`), __WASM_HASH__: JSON.stringify(WASM_HASH) } })));
 
+// ---- the title's live Mars (its own worker; three.js is the module the board uses, downloaded once)
+const marsRel = emit('mars.js', out1(await build({ ...esb, entryPoints: [path.join(WEB, 'js/app/title_mars.js')], plugins: [vendorPlugin] })));
+
 // ---- language bundles (UI + card texts), fetched on demand by i18n.js; English is bundled into main.js. One folder
 // hashed as a whole (a text change usually touches every language at once)
 const i18nTmp = path.join(tmp, 'i18n'), i18nH = crypto.createHash('sha256');
@@ -109,7 +112,7 @@ const cssRel = emit('app.css', css);
 
 // ---- the app
 const mainRel = emit('main.js', out1(await build({ ...esb, entryPoints: [path.join(WEB, 'js/main.js')], plugins: [vendorPlugin],
-  define: { __WORKER_URL__: JSON.stringify(`../${workerRel.slice(2)}`), __I18N_BASE__: JSON.stringify(`../${i18nDir.slice(2)}/`) } })));
+  define: { __WORKER_URL__: JSON.stringify(`../${workerRel.slice(2)}`), __MARS_URL__: JSON.stringify(`../${marsRel.slice(2)}`), __I18N_BASE__: JSON.stringify(`../${i18nDir.slice(2)}/`) } })));
 fs.rmSync(tmp, { recursive: true, force: true });
 
 // ---- the plain copies (old pages, og:image, the PWA manifest's icon)
@@ -119,6 +122,12 @@ put(path.join(DIST, 'manifest.json'), fs.readFileSync(path.join(WEB, 'manifest.j
 // ---- index.html
 let html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
 const swap = (from, to) => { if (!html.includes(from)) throw new Error(`index.html: "${from}" not found`); html = html.replace(from, to); };
+// the title menu index.html draws before the app is up: its English strings, every S['key'] it names, from en.json
+{
+  const en = JSON.parse(fs.readFileSync(path.join(WEB, 'i18n', 'en.json'), 'utf8')), str = {};
+  for (const m of html.matchAll(/S\['([\w.]+)'\]/g)) { if (en[m[1]] == null) throw new Error(`index.html: title menu string ${m[1]} is not in en.json`); str[m[1]] = en[m[1]]; }
+  swap('/*TFM_TITLE_STR*/null', JSON.stringify(str).replace(/</g, '\\u003c'));
+}
 html = html.replace(/\s*<script type="importmap">[\s\S]*?<\/script>/, '');
 swap('href="css/app.css"', `href="${cssRel}"`);
 swap('<script type="module" src="js/main.js"></script>', `<script type="module" src="${mainRel}"></script>`);
@@ -126,7 +135,7 @@ swap('<script type="module" src="js/main.js"></script>', `<script type="module" 
 html = html.replace(/(src|href)="assets\/([^"?#]+)"/g, (m, attr, p) => { if (!manifest[p]) throw new Error(`index.html: assets/${p} is not a file in web/assets/`); return `${attr}="v/${manifest[p]}/${path.basename(p)}"`; });
 // the manifest, before any script that reads it (the early map-texture fetch, then the app)
 // (and the engine worker's URL: index.html starts it straight away, app.js takes it over)
-swap('<!-- asset manifest -->', `<script>self.TFM_ASSETS=${JSON.stringify(manifest)};self.TFM_W=${JSON.stringify(workerRel)}</script>`);
+swap('<!-- asset manifest -->', `<script>self.TFM_ASSETS=${JSON.stringify(manifest)};self.TFM_W=${JSON.stringify(workerRel)};self.TFM_M=${JSON.stringify(marsRel)}</script>`);
 // the build's id first (deploy check: curl -s https://tfmbot.com/ | grep -o 'tfmbot-build" content="[0-9a-f]*'), then
 // the module scripts, fetched in parallel from the start (not the worker's: index.html starts the worker itself)
 const BUILD = sha(mainRel, threeRel, workerRel, cssRel, i18nDir, JSON.stringify(manifest));

@@ -22,6 +22,7 @@ import { SpaceCards } from './space_cards.js';
 import { TileArt } from './tiles/tile_art.js';
 import { TileBadges } from './tile_badges.js';
 import { GlobeControls } from './globectl.js';
+import { makeStarfield } from './starfield.js';
 import { BLANK_TEX, WATER_LEVEL, atmosphereMaterial, bakeFields, bakeReal, bakeReady, bakeRegGrad, bakeShadow, bakeTerrain, bakeWarmList, CloudField, cloudMaterial, flattenMarsImage, makeStars, nebula, bakedNebula, noiseGLSL, planetMaterial, waterMaterial } from './planet.js';
 import { D_HOME, EXPOSURE, HEX_R, MAP_KEYS, MAP_LABELS, MAP_TEX_V, R, SPECIAL_ICON, SUN, THETA_MAX, TILE, TILT } from './layout.js';
 import { ECO_TURN, ECO_Y, MARK, MARK_CLEAR, canvasTex, compact, disposeTree, inClearing, navLightMaterial, navPoints, srand } from './model_kit.js';
@@ -76,7 +77,7 @@ export class Board3D {
     try { this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
     catch (e) { this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false }); this.webglRetry = String(e?.message || e); }
     try { const gl = this.renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); gfx.noteGpu(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch {}
-    // [owner 10-14] graphics 3D would only crawl on (quality.js too2d): the context is given back at once and the app builds the
+    // graphics 3D would only crawl on (quality.js too2d): the context is given back at once and the app builds the
     // 2D map instead (app.js: the error's prefer2d)
     if (gfx.prefer2d) {
       try { this.renderer.dispose(); this.renderer.forceContextLoss(); } catch { /* gone already */ }
@@ -98,7 +99,9 @@ export class Board3D {
     this.texCache = new Map();
     this.animated = [];
 
-    this.scene.add(makeStars());                    // (the nebula behind them: decoration, ensureLevel)
+    // the sky: real-looking stars that twinkle (board/starfield.js; one draw call), the nebula behind them (ensureLevel)
+    this.stars = makeStarfield({ n: 5000, rMin: 400, rMax: 600, size: 0.8 });
+    this.scene.add(this.stars);
     this.decorReady = false;                         // (decoration is built once the level is settled: warmAll)
     this.levelHooks = this.levelHooks || [];
     const sun = new THREE.DirectionalLight(0xfff0dc, 2.6 * EXPOSURE);
@@ -367,7 +370,7 @@ export class Board3D {
     // while the page builds the tiles)
     try {
       await this.warmUp(this.scene, step(0, 0.1), { wait: false });   // the planet, the board: every program, hidden ones too
-      // (no loading-screen benchmark, owner 10-14: it cost ~3 s on a first visit. Auto starts at its guess -- the device,
+      // (no loading-screen benchmark: it cost ~3 s on a first visit. Auto starts at its guess -- the device,
       // the chip's name (quality.js autoStart / noteGpu) -- and steps down in play; slow at Low, the 2D map is offered)
       onProgress?.(0.15); pmark('bench');
       this.decorReady = true; this.ensureLevel();                       // that level's decoration
@@ -396,7 +399,7 @@ export class Board3D {
   // ---------------------------------------------------------------- quality (quality.js)
   // High = the full look; Medium / Low thin the decoration only (never a tile icon,
   // owner marker, label or anything the game shows)
-  prCap() { return Math.min(devicePixelRatio, gfx.pick(1.25, 1.5, 2)); }
+  prCap() { return Math.min(devicePixelRatio, Math.max(Math.min(1, gfx.res + 0.25), gfx.pick(1.25, 1.5, 2) * gfx.res)); }   // (res: quality.js, Auto at Low only)
   shadowSize() { return gfx.pick(1024, 2048, this.mobile ? 2048 : 4096); }
   terrainShadowN() { return this.mobile || gfx.low ? 0 : 8; }
   planetSegs() { return gfx.pick([320, 240], [360, 270], this.mobile ? [360, 270] : [560, 420]); }
@@ -716,7 +719,7 @@ export class Board3D {
       gc.dispose(); gh.dispose();
       this.regTex = [rc, rh];
       u.uRC.value = rc; u.uRH.value = rh; u.uReg.value = 1; u.uCapK.value = 0; u.uIce.value = k === 'hellas' ? 0.4 : 0;
-      // Hellas a little darker and flatter (owner 10-10: "a little bright and lumpy"; option 1 of the review)
+      // Hellas a little darker and flatter (option 1 of the review)
       u.uRegBright.value = k === 'hellas' ? 0.92 : 1; u.uRegRel.value = k === 'hellas' ? 0.75 : 1;
       this.bakeShadow(); this.bakeGrad();
       done();
@@ -806,6 +809,7 @@ export class Board3D {
     this.shadowDirty = true;
     this.controls.set(0, 0, D_HOME);
     this.warmEarly();                               // (the tiles' programs, from now on: behind the loading screen)
+    this.buildVenus();                              // ([Venus Next] the cities off Mars follow the map's off-planet cells: cells.js)
   }
 
   setGlobals(temp, oxy, oceans) {
@@ -945,20 +949,14 @@ export class Board3D {
     this.drawN = (this.drawN || 0) + 1;
     const ms = gfx.pace.late(now - this.last), dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
-    // quality.js: Auto steps the level down while frames stay slow (never up)
     // a hand card being dragged (hand.js bindCardDrag sets dragAt as it moves): no scene
     // renders meanwhile -- the canvas keeps its last frame -- so a slow machine's main thread
     // and GPU keep up with the pointer; the scene resumes on the drop, or after 1.5 s held still
     const dragging = now - (this.dragAt || 0) < 1500;
-    if (!dragging && !this.booting && !this.hold && gfx.frame(now, ms)) this.nextAdapt = now + 6000;   // (frames behind the loading screen or while warming say nothing)
-    // adaptive resolution: if frames stay slow (and Auto has no lower level left, or
-    // a level was chosen), render fewer pixels
-    this.dtAvg = (this.dtAvg ?? 0.016) * 0.97 + Math.min(0.1, ms / 1000) * 0.03;   // (ms: less the frame cap's wait)
-    if (!document.hidden && now > (this.nextAdapt ??= now + 4000)) {
-      this.nextAdapt = now + 3000;
-      const pr = this.renderer.getPixelRatio();
-      if (this.dtAvg > 0.034 && pr > 1 && (gfx.setting !== 'auto' || gfx.low)) { this.renderer.setPixelRatio(Math.max(1, pr * 0.75)); this.resize(); }
-    }
+    // the title screen covers the canvas (title.js sets covered; a board made under an open title reads it here): no scene
+    // renders behind it -- its planet video keeps the GPU -- and those frames say nothing of the quality
+    if (this.covered == null) this.covered = document.body.classList.contains('title-open');
+    if (!dragging && !this.booting && !this.hold && !this.covered) gfx.frame(now, ms);   // (quality.js: Auto's level and pixels, lasting slowness only; frames behind the loading screen or while warming say nothing)
     const prof = gfx.stats ? performance.now() : 0;
     // (a done() may start new tweens: keep those too). In place: no garbage per frame
     if (this.tweens.length) {
@@ -982,6 +980,7 @@ export class Board3D {
       for (let i = 0; i < ho.length; i++) { const b = this.holeBorn.get(ho[i]); ages[i] = b == null ? 99 : t - b; }
     }
     this.cmat.uniforms.uTime.value = t;
+    this.stars?.userData.tick(t);
     if (this.moons) for (const m of this.moons) m.rotation.y += dt * m.userData.spin;
     if (this.jupiter) this.jupiter.material.uniforms.uTime.value = t;
     if (this.station) this.station.tick(t);
@@ -1021,7 +1020,7 @@ export class Board3D {
     const p4 = gfx.stats ? performance.now() : 0;
     // (the loading screen covers the canvas: no frames until warmAll() -- or, failing that, until it has gone)
     if (this.booting) { const bt = document.getElementById('boot'); if (!bt || bt.classList.contains('gone')) this.endBoot(); }
-    if (this.hold || this.booting) return;            // (hold: app.js, while the tiles' shaders compile)
+    if (this.hold || this.booting || this.covered) return;   // (hold: app.js, while the tiles' shaders compile; covered: the title)
     if (dragging) return;                               // (a hand card is being dragged: app/hand.js)
     this.cloudField?.tick(t);                         // (a strip of the next cloud field build)
     if (PERF_D) (this.batcher ||= new Batcher(this)).sync();   // (batcher.js: the tiles' instanced parts, one draw a kind)

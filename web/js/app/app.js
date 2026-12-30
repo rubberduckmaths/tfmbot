@@ -20,8 +20,8 @@ import { moonStateOf } from '../board/moons.js';
 import { $, h, esc } from '../dom.js';
 import { D, trigLater, trigKey } from '../protocol.js';
 import { THARSIS_NAMES } from './content.js';
-import { ANIM_SPEEDS, BLUE, A11Y_2D_ONLY, BOARD_2D_PREF, CARD_SIZES, FAST, FONT_SIZES, FEED_KEY, FIRST_Q, ORANGE, PCOL, Q, REPLAY, RES_BEAT, SAVE_KEY, SEED_Q, TUTORIAL, VARIED_TILES, WORKER_MSG, boot, lsPick, pace, report, sleep, anonId } from './shared.js';
-import { Tutorial, TUT_BOT, TUT_GAME } from './tutorial.js';
+import { ANIM_SPEEDS, auto2dMem, BLUE, ORANGE, A11Y_2D_ONLY, BOARD_2D_PREF, CARD_SIZES, EXP, FAST, FONT_SIZES, FEED_KEY, FIRST_Q, PCOL, Q, REPLAY, RES_BEAT, SAVE_KEY, SEED_Q, SEED_RULES, TUTORIAL, VARIED_TILES, WORKER_MSG, boot, lsPick, modesPref, nPlayersPref, pace, playerColors, report, rulesOf, sleep, anonId } from './shared.js';
+import { Tutorial, TUT_BOT, TUT_GAME, TUT_MODES } from './tutorial.js';
 import { mixin } from '../mixin.js';
 import { AppAnim } from './anim.js';
 import { AppHud } from './hud.js';
@@ -30,6 +30,8 @@ import { AppLog } from './log.js';
 import { AppDialogs } from './dialogs.js';
 import { AppFlows } from './flows.js';
 import { AppChrome } from './chrome.js';
+import { AppStart } from './start.js';
+import { AppTitle } from './title.js';
 import { installKeyNav } from './keynav.js';
 
 // bytes -> base64 (a report's game snapshot, so a refused move can be reproduced)
@@ -68,9 +70,10 @@ export class App {
       try { this.board = new Board3D($('#gl')); } catch (e) { if (e?.prefer2d) this.auto2d = true; else why = String(e?.message || e); }
       mark('gl');
       if (why) { this.map2d = true; this.webglFailed = true; report('webgl-fallback', why, { ua: navigator.userAgent }); }
-      // [owner 10-14] graphics 3D would only crawl on (quality.js too2d: a software renderer, an old chip): the 2D map, from now
-      // on (remembered: no 3D context is even made on the next visit), and a note saying why and how to come back
-      else if (this.auto2d) { this.map2d = true; try { localStorage.setItem('boardView', '2d'); } catch {} report('auto-2d', gfx.gpu || '?', { ua: navigator.userAgent }); }
+      // graphics 3D would only crawl on (quality.js too2d: a software renderer, an old chip): the 2D map, and a note saying
+      // why and how to come back (after two such visits in a day no 3D context is even made: shared.js auto2dMem. Not for good: a strong
+      // computer whose graphics driver has crashed shows up as a software renderer too)
+      else if (this.auto2d) { this.map2d = true; auto2dMem.note(); report('auto-2d', gfx.gpu || '?', { ua: navigator.userAgent }); }
       else if (this.board?.webglRetry) report('webgl-retry', this.board.webglRetry, { ua: navigator.userAgent });
     }
     if (this.map2d) document.getElementById('boot-2d')?.remove();      // (the loading screen's "Play on the 2D map": already there)
@@ -142,6 +145,7 @@ export class App {
     this.bindHandPan();
     this.bindStripPan();
     if (TUTORIAL) this.tut = new Tutorial(this);      // the guided game (tutorial.js): its own save slot, its own fixed deal
+    if (EXP) this.installTitle();                    // the full-screen title and the game menu (title.js; Esc / ⚙)
     const saved = Q.has('new') || REPLAY != null ? null : this.loadSave();
     this.tileSrc = saved?.src || {}; this.savedLog = saved?.log || [];   // which card placed each city (noteTileSources)
     // the end-of-game VP graph's per-generation points come with the save: a reload (or a deploy's) mid-game used to
@@ -154,12 +158,36 @@ export class App {
     this.seedOffer = SEED_Q != null && !TUTORIAL && !!saved;
     this.firstRunPending = !saved && !Q.has('new') && !Q.has('map') && !Q.has('gallery') && REPLAY == null && !TUTORIAL && SEED_Q == null;   // first visit: offer the map menu
     if (!saved && REPLAY == null) try { localStorage.removeItem(FEED_KEY); } catch {}
-    // [LOOK2W] the new AI's strength setting (js/sims.js): the options, the default marked; old saved values ignored
+    // the title at once when the visit begins there (a first visit, or a game left for the title): no loading
+    // screen in front of it -- the engine and the board load behind; closing the title shows the loading screen if they still are
+    let atTitle0 = false; try { atTitle0 = localStorage.getItem('tfmweb.atTitle') === '1'; } catch {}
+    // (./?account, ./?lobby -- /account and /lobby redirect there, the emails' links and the tables' links too: that title page, the
+    // fragment -- a token, a table -- with it)
+    const acctQ = EXP && (Q.has('account') ? 'account' : Q.has('lobby') ? 'lobby' : null);
+    // ./#verify=<token> (and
+    // older emails' /account#verify=): the title's menu, which confirms it (title.js titleVerify)
+    const verifyQ = EXP && /^#verify=[A-Za-z0-9_-]+$/.test(location.hash) && REPLAY == null && !TUTORIAL;
+    this.titleEarly = EXP && typeof this.titleScreen === 'function' && REPLAY == null && !TUTORIAL && SEED_Q == null && !Q.has('new') && !Q.has('map')
+      && !Q.has('gallery') && !document.documentElement.classList.contains('mp') && (!saved || atTitle0 || acctQ || verifyQ);
+    if (this.titleEarly) {
+      this.titleSaved = saved ? { gen: this.history.length ? Math.max(...this.history.map((x) => x.gen)) : null } : null;
+      this.firstRunPending = false;
+      document.body.classList.add('boot-under-title');
+      if (verifyQ) { this.verifyToken = location.hash.slice(8); try { history.replaceState(null, '', location.pathname); } catch {} }
+      else if (acctQ) { if (acctQ === 'account') this.acctHash = location.hash; else this.lobbyHash = location.hash; try { history.replaceState(null, '', location.pathname); } catch {} }
+      this.titleScreen(verifyQ ? 'home' : acctQ || history.state?.tfmTitle || 'home', !saved);   // (a reload on a title page: that page)
+    } else {
+      if (history.state?.tfmTitle || history.state?.tfmMenu) try { history.replaceState(null, ''); } catch {}   // (a title page's / the in-game menu's entry, neither shown: no page any more)
+      // (index.html's still of the title, put up for a visit it judged would begin there: not this one after all)
+      if (document.documentElement.classList.contains('title-pre')) { document.documentElement.classList.remove('title-pre'); const el = $('#title'); if (el) { el.classList.add('hidden'); el.innerHTML = ''; } }
+      if (EXP && REPLAY == null && !TUTORIAL && !document.documentElement.classList.contains('mp')) try { localStorage.removeItem('tfmweb.atTitle'); } catch {}   // (a link into a game: that game is where the next visit returns)
+    }
+    // the main site's strength setting (js/sims.js) on every mode here: 4 .. 512, old saved values ignored
     const sims = simsOf(Q.get('sims') || localStorage.getItem(SIMS_KEY) || SIMS_DEFAULT);
     $('#set-sims').innerHTML = SIMS_OPTIONS.map((n) => `<option value="${n}">${n}${n === SIMS_DEFAULT ? ` · ${esc(t('menu.simsDefault'))}` : ''}</option>`).join('');
     $('#set-sims').value = String(sims);
     $('#set-autoconf').checked = localStorage.getItem('autoConfirm') === '1';
-    this.showThink = false;                         // (owner 11-07: TFMBot's search is never shown in the log -- the option is gone)
+    this.showThink = false;                         // (TFMBot's search is never shown in the log -- the option is gone)
     try { localStorage.removeItem('showThink'); } catch {}
     // ?map=N (0 Tharsis, 1 Hellas, 2 Elysium, 7 Vastitas Borealis) for a NEW game; a saved game keeps its own map
     const map = TUTORIAL ? TUT_GAME.map : Q.has('map') ? +Q.get('map') : +(localStorage.getItem('map') || 0);
@@ -171,10 +199,10 @@ export class App {
       this.replay.boot();
     } else {
       this.recorder = new Recorder(this);             // the replay of this game (uploaded at the end)
-      this.worker.postMessage({ t: 'init', settings: { sims, map, autoConfirm: $('#set-autoconf').checked, apiBase: apiUrl('bot'), ...(TUTORIAL ? { tutorial: 1, soften: TUT_BOT } : {}) }, restore: saved, ...deal });
+      this.worker.postMessage({ t: 'init', settings: { sims, map, players: TUTORIAL || deal.seed != null ? 2 : nPlayersPref(), modes: TUTORIAL ? TUT_MODES : deal.seed != null ? SEED_RULES : modesPref(), autoConfirm: $('#set-autoconf').checked, apiBase: apiUrl('bot'), ...(TUTORIAL ? { tutorial: 1, soften: TUT_BOT } : {}) }, restore: saved, ...deal });
       // (a ?seed= link's game, started: the link leaves the address bar -- a reload resumes this game instead of offering
       // to replace it with itself)
-      if (deal.seed != null && !TUTORIAL) try { const u = new URL(location.href); ['seed', 'first'].forEach((k) => u.searchParams.delete(k)); history.replaceState(null, '', u.href); } catch {}
+      if (deal.seed != null && !TUTORIAL) try { const u = new URL(location.href); ['seed', 'first', 'rules'].forEach((k) => u.searchParams.delete(k)); history.replaceState(null, '', u.href); } catch {}
     }
     this.layout();
     // (the hand too: its spacing and whether it fits between the side columns -- hand.js renderHand, body.handnarrow)
@@ -185,7 +213,7 @@ export class App {
     addEventListener('orientationchange', () => { relayout(); setTimeout(relayout, 350); });
     window.visualViewport?.addEventListener('resize', relayout);
     if (window.ResizeObserver) { const ro = new ResizeObserver(relayout); for (const s of ['#players', '#handbar', '#top', '#actions']) if ($(s)) ro.observe($(s)); }
-    // [owner 10-14] the 2D map offered when the globe stays slow in play at its lowest level (quality.js onSlow, two slow
+    // the 2D map offered when the globe stays slow in play at its lowest level (quality.js onSlow, two slow
     // windows running): switching is permanent (Settings > Board view comes back); "Keep 3D" is remembered. Not to automated
     // browsers (the tests' SwiftShader is slow by design)
     const note2d = (title, body, buttons) => {
@@ -198,10 +226,10 @@ export class App {
       };
       setTimeout(show, 400);
     };
-    const go2d = this.go2d = () => {
-      try { localStorage.setItem('boardView', '2d'); } catch {}
+    const go2d = this.go2d = (keep = true) => {      // (keep: the player's choice; else for this visit only)
+      if (keep) try { localStorage.setItem('boardView', '2d'); } catch {}
       this.toast(t('toast.boardView'));
-      const u = new URL(location.href); u.searchParams.delete('board'); u.searchParams.delete('new');
+      const u = new URL(location.href); u.searchParams.delete('board'); u.searchParams.delete('new'); if (!keep) u.searchParams.set('board', '2d');
       setTimeout(() => location.replace(u.href), 400);
     };
     let slowNo = null; try { slowNo = localStorage.getItem('slow2dNo'); } catch {}
@@ -226,10 +254,10 @@ export class App {
       note2d(t('a11y2d.title'), t('a11y2d.body'), [h('button', 'primary', esc(t('btn.ok')))]);
     }
     // (the globe took over 20 s to prepare, above: said once, on the 2D map it reloaded to)
-    let a2dSlow = null; try { a2dSlow = localStorage.getItem('auto2dSlow'); } catch {}
+    let a2dSlow = null; try { a2dSlow = sessionStorage.getItem('auto2dSlow'); } catch {}
     if (this.map2d && a2dSlow) {
-      try { localStorage.removeItem('auto2dSlow'); } catch {}
-      note2d(t('auto2d.title'), t('auto2d.slowBody'), [h('button', 'primary', esc(t('btn.ok')))]);
+      try { sessionStorage.removeItem('auto2dSlow'); } catch {}
+      note2d(t('auto2d.title'), t('auto2d.body'), [h('button', 'primary', esc(t('btn.ok')))]);
     }
     if (this.webglFailed) {
       // why the board is flat: said once the loading screen is gone, until dismissed (or 20 s)
@@ -331,7 +359,7 @@ export class App {
       case 'buyhint': this.buyRec?.(m.yes); this.buyRec = null; break;   // (the buy dialog's TFMBot's pick: 1 buy, 0 discard, null none)
       case 'anomaly': report(m.kind, m.detail, { ...(m.data || {}), answer: this.lastAnswer, view: this.view && { gen: this.view.gen, pending: this.view.pending, moves: this.view.moves }, modal: document.querySelector('#modal:not(.hidden) h2')?.textContent || null }); break;   // (the worker's: e.g. a dialog left from the previous decision)
       case 'error': if (WASM_OFF.test(m.msg)) { showNoWasm(); break; }   // WebAssembly there but compiling it refused (Chrome's V8 optimizer setting / a work policy; anomaly 11-09 20:53Z)
-        this.answerSent = false; console.warn(m.msg); if (this.recPending) { this.applySetupRec?.(null); this.applyPickRec?.(null); } report('engine-error', m.msg, { ...(m.engine ? { engine: m.engine } : {}), answer: this.lastAnswer, snapshot: b64(this.lastSaveBytes), view: this.view && { gen: this.view.gen, pending: this.view.pending, moves: this.view.moves } }); this.toast(m.msg.slice(0, 80), '#ff8a8a'); break;
+        this.answerSent = false; this.endSkip(); console.warn(m.msg); if (this.recPending) { this.applySetupRec?.(null); this.applyPickRec?.(null); } report('engine-error', m.msg, { ...(m.engine ? { engine: m.engine } : {}), answer: this.lastAnswer, snapshot: b64(this.lastSaveBytes), view: this.view && { gen: this.view.gen, pending: this.view.pending, moves: this.view.moves } }); this.toast(m.msg.slice(0, 80), '#ff8a8a'); break;
       case 'warn': console.warn(m.msg); break;
     }
   }
@@ -388,10 +416,12 @@ export class App {
 
   async present(m) {
     // the end of a generation (production, the next research) waits for the last move's fly-bys and counters to finish:
-    // the bot's last card used to be still flying while the production poured in (owner)
+    // the bot's last card used to be still flying while the production poured in
     const ep = this.gameEpoch;
     if (this.view && !m.fresh && !m.undone && m.view.gen !== this.view.gen) await this.fxDrained();
     if (ep !== this.gameEpoch) return;                // (New game while it waited: the old game's view is not shown)
+    if (this.skipTo != null && (m.fresh || m.undone || m.over || m.view.gen !== this.skipTo || m.view.phase !== 2 || m.view.pending.player === m.view.human)) this.endSkip();
+    const skipped = this.skipTo != null;              // (hud.js skipGen: this move without its animations and sounds)
     const prev = this.view, v = this.mask(m.view);
     if (v.stage !== 0) this.postStart(v);          // (the game-start line, once both corporations are known)
     this.view = v;
@@ -411,6 +441,13 @@ export class App {
     if (v.stage === 2 && (!this.history.length || this.history[this.history.length - 1].gen !== v.gen)) this.history.push({ gen: v.gen, vp: v.players.map((p) => p.vp.total) });
     else if (this.history.length) this.history[this.history.length - 1].vp = v.players.map((p) => p.vp.total);
     this.legal = m.legal;
+    // a half-made move from the position before is dead: its indexes are into the old list (resolve() drops it too,
+    // but only when it runs again -- a flow nothing resolves stayed open and hid the next decision: a Pluto colony's
+    // discard, then the turn's second action showed nothing to do
+    if (this.flow && this.flow.legal !== m.legal) {
+      this.flow = null; this.placeWait = null; this.board.clearHighlight(); this.board.clearPicked();
+      if (this.flowModalOpen) this.closeModal();
+    }
     this.hr = m.hr || null;                           // [S175] Hired Raiders' targets and reasons (worker: tw_hr_targets_json)
     this.answerSent = false;                          // a new game state: answers are accepted again
     this.canUndo = m.canUndo;
@@ -425,17 +462,21 @@ export class App {
     }
     this.awaitingConfirm = m.awaitingConfirm; this.confirmWhat = m.confirmWhat || '';
     const first = !prev || m.fresh;
-    this.uiFx.quiet = first || !!m.undone;            // counters jump (no ticking) on a load, a new game or an undo
+    this.uiFx.quiet = first || !!m.undone || skipped;            // counters jump (no ticking) on a load, a new game or an undo
     // a move's resource changes show a beat AFTER its card flies / its cost rises off the board
     // (at the same moment, the eye misses the numbers changing); a new generation's production pours at once
     // a move's resource changes wait for its animations, then tick -- the generation's production too (the pass that
     // ends it: the counters used to jump at once while the production was still pouring in; a player's request)
-    const holdRes = !first && !m.undone && v.moves !== prev.moves;
+    const holdRes = !first && !m.undone && !skipped && v.moves !== prev.moves;
     if (holdRes) this.uiFx.hold();
     if (holdRes && this.tut && v.gen !== prev.gen) this.uiFx.freeze = true;   // (the tutorial's end-of-generation tip comes first: tutorial.js genHold)
-    if (first) {
-      PCOL.splice(0, 2, ...(v.human === 0 ? [BLUE, ORANGE] : [ORANGE, BLUE]));
+    // the players' colours: by seat, then (3-5 players) by corporation once they are revealed (shared.js playerColors)
+    const pcols = playerColors(v, (c) => this.db?.name(c));
+    if (first || pcols.join() !== PCOL.join()) {
+      PCOL.splice(0, PCOL.length, ...pcols);
       this.board.playerColors = PCOL.map((c) => parseInt(c.slice(1), 16));
+    }
+    if (first) {
       // The loading screen stays up for the map's terrain, then for EVERY shader the game can draw at this graphics
       // level (board/board3d.js warmAll: the scene with everything hidden in it, every tile type and look at every game
       // stage, strikes, launches, flags...; built in parallel where the browser can, else a few per task -- the bar and
@@ -446,8 +487,8 @@ export class App {
         if (!boot.gone && this.board.warmAll) {
           const f0 = boot.frac;
           (this.eventsFx ||= new EventsFx(this.board)).prewarm(); prewarmStrike(this.board);   // (in the scene / queued: warmAll takes them)
-          // [owner 10-15] graphics that take over 20 s to prepare the globe's shaders (one first visit took 112 s): the 2D
-          // map instead, from now on -- the game is saved, the page reloads on the 2D map and says why once. Not when the
+          // graphics that take over 20 s to prepare the globe's shaders (one first visit took 112 s): the 2D
+          // map instead, for this visit (two such visits in a day: for the day) -- the game is saved, the page reloads on the 2D map and says why once. Not when the
           // player chose 3D, not in automated browsers
           let slowMs = null; try { slowMs = +new URLSearchParams(location.search).get('slowload') || null; } catch {}   // (tests: ?slowload=<ms>)
           // (the time the page is on screen: a tab left in the background while loading is not a slow device)
@@ -456,9 +497,9 @@ export class App {
             if (document.hidden || (seen += 250) < (slowMs || 20000)) return;
             clearInterval(slowLoad);
             report('auto-2d', 'slow 3D load', { why: 'slow-load', ms: Math.round(performance.now()), seen, level: gfx.level, gpu: gfx.gpu || '?' });
-            try { localStorage.setItem('auto2dSlow', '1'); } catch {}
+            auto2dMem.note(); try { sessionStorage.setItem('auto2dSlow', '1'); } catch {}
             this.worker?.postMessage({ t: 'save' });   // (saved first: the reload carries the game on, a new deal included)
-            this.go2d?.();
+            this.go2d?.(false);
           }, 250) : null;
           await this.board.warmAll((f) => boot.set(f0 + (0.97 - f0) * f)).catch((e) => console.warn('warm-up', e));
           clearInterval(slowLoad);
@@ -475,14 +516,23 @@ export class App {
       setTimeout(() => (this.eventsFx ||= new EventsFx(this.board)).prewarm(), 1700);   // launches, arcs, planet pulses (events_fx.js)
       this.board.setGlobals(v.temp, v.oxy, v.oceans); this.audio.setTerraform(v.temp, v.oxy, v.oceans);
       if (m.fresh) { $('#log-list').innerHTML = ''; this.feedEl().innerHTML = ''; this.feedItems = []; try { localStorage.removeItem(FEED_KEY); } catch {} this.closeModal(); this.history = [];
-        this.heldRevealLog = null; this.heldReveals = []; this.prevLogView = null; }   // (an abandoned game's held setup reveal must not surface in the next one)
-      else if (this.resumed) this.restoreFeed();
+        this.heldRevealLog = null; this.heldReveals = []; this.prevLogView = null; try { localStorage.removeItem(FEED_KEY + '.held'); } catch {} }   // (an abandoned game's held setup reveal must not surface in the next one)
+      else if (this.resumed) {
+        this.restoreFeed();
+        // (a game resumed at the set-up choice: the log's next step compares with this view, and TFMBot's held set-up
+        // draw comes back from storage -- both were lost on a reload: the bot's corporation row and its draw never showed)
+        this.prevLogView ||= v;
+        if (v.stage === 0 && !this.heldRevealLog) try { this.heldRevealLog = localStorage.getItem(FEED_KEY + '.held') || null; } catch {}
+      }
     }
     this.renderAll();
     if (first) this.layout();
-    if (first && this.firstRunPending) { this.firstRunPending = false; setTimeout(() => this.mapChooser(true), 350); }
+    // (a multiplayer game -- html.mp, app/mp_client.js -- never opens the single-player start page)
+    if (first && this.firstRunPending && !document.documentElement.classList.contains('mp')) { this.firstRunPending = false; setTimeout(() => this.mapChooser(true), 350); }
+    // (the title shown before the engine was up: what was picked there meanwhile -- Continue, a new game -- runs now: title.js whenView)
+    if (first && this.onFirstView) { const go = this.onFirstView; this.onFirstView = null; for (const f of go) setTimeout(f, 0); }
     if (first && this.seedOffer) { this.seedOffer = false; setTimeout(() => this.seedOfferModal(), 600); }
-    const ad = !first && !m.undone ? await this.animateDiff(prev, v, m.step) : null, land = ad?.land || null;
+    const ad = !first && !m.undone && !skipped ? await this.animateDiff(prev, v, m.step) : null, land = ad?.land || null;
     if (holdRes) {
       // ... as its fly-by lands, or RES_BEAT after the move's own animations; in move order
       // (only when a counter really changed: a move that changes none -- a draft pick -- used to hold the player's next
@@ -492,15 +542,17 @@ export class App {
       if (snap.size) { const beat = land || sleep(FAST || pace.skip ? 0 : RES_BEAT); this.resChain = Promise.all([this.resChain, beat]).then(() => this.uiFx.tickTo(snap)); }   // (sleep scales it: pace.scale)
     }
     if (v.fizzle != null && v.fizzle >= 0 && v.moves !== prev?.moves && !first && !m.undone && v.last.player === v.human) this.showFizzle(v.fizzle);
-    if (m.undone) { this.board.syncTiles(v.tiles, false); this.board.setGlobals(v.temp, v.oxy, v.oceans); this.audio.setTerraform(v.temp, v.oxy, v.oceans); this.toast(t('toast.undone')); }
+    if (m.undone || skipped) { this.board.syncTiles(v.tiles, false); this.board.setGlobals(v.temp, v.oxy, v.oceans); this.audio.setTerraform(v.temp, v.oxy, v.oceans); }
+    if (m.undone) this.toast(t('toast.undone'));
     // the moons follow the Jovian cards and the Ganymede tile (eased in once the play has landed)
-    this.board.setMoonState(moonStateOf(v, this.db, this.map), !first && !m.undone);
-    this.board.spaceCards?.setState(v, this.db, !first && !m.undone);   // space cards' scenery round Mars (space_cards.js)
+    this.board.setMoonState(moonStateOf(v, this.db, this.map), !first && !m.undone && !skipped);
+    this.board.spaceCards?.setState(v, this.db, !first && !m.undone && !skipped);   // space cards' scenery round Mars (space_cards.js)
     if (m.step && prev && !m.undone) {
       m.step.effects = this.fxText(v) ?? this.effectsOf(prev, v);   // [FXLOG1] the engine's steps when it gives them
       const note = this.attackNote(prev, v);
       if (note) m.step.effects = (m.step.effects ? m.step.effects + ' · ' : '') + note;
-      const victim = v.players.find((p) => p.id !== v.last.player);
+      // the attacked player: the move's target (3+ players: one of several), else the one opponent
+      const atp = v.last.act?.atp, victim = v.players.find((p) => atp != null && atp !== v.last.player ? p.id === atp : v.players.length === 2 && p.id !== v.last.player);
       const vn = victim && this.pname(victim.id);
       if (victim && m.step.effects && m.step.effects.includes(`${esc(vn)}</b> −`)) this.toast(m.step.effects.replace(/<[^>]+>/g, '').split(' · ').find((x) => x.startsWith(vn)), PCOL[victim.id]);
     }
@@ -530,7 +582,7 @@ export class App {
   snapB64() { return b64(this.lastSaveBytes); }   // the current game, for a report that needs reproducing
   // the game-start line (the server's starts-<day>.jsonl): once per game, the first view past setup (both corporations
   // known), never for a replay or the tutorial; a reload of the same game sends nothing (tfmc LIVEWR: abandonment =
-  // starts minus finished games; owner 10-11)
+  // starts minus finished games
   postStart(v) {
     const g = this.recorder?.gid;
     if (REPLAY != null || TUTORIAL || !g || this.startPosted === g) return;
@@ -541,10 +593,18 @@ export class App {
     try { localStorage.setItem('tfmweb.starts', JSON.stringify([...done, g].slice(-30))); } catch {}
     const build = document.querySelector('meta[name="tfmbot-build"]')?.content || null;
     fetch('api/gamestart', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ g, map: v.map, sims: this.game?.sims ?? null,
-      anon: anonId(), human: v.human, corps: v.players.map((pl) => pl.corp), board: this.board?.flat ? '2d' : '3d', build }) }).catch(() => {});
+      anon: anonId(), human: v.human, corps: v.players.map((pl) => pl.corp), rules: Object.keys(rulesOf(this.game)), board: this.board?.flat ? '2d' : '3d', build }) }).catch(() => {});
   }
   isYou(p, v = this.view) { return v?.players[p]?.name === 'You'; }
-  pname(p) { const pl = this.view?.players[p]; return !pl ? '?' : pl.name === 'You' ? t('player.you') : pl.name; }   // (a replay can be watched from the other seat: the human stays 'You')
+  // (a replay can be watched from the other seat: the human stays 'You'.) 3-5 players: a bot is called by its corporation
+  // once the corporations are revealed -- after the setup selection, yours included (mask: -1 till then) -- before that its
+  // engine name, TFMBot 1..
+  pname(p) {
+    const pl = this.view?.players[p];
+    if (!pl) return '?';
+    if (pl.name === 'You') return t('player.you');
+    return this.view.players.length > 2 && pl.corp >= 0 ? this.db.lname(pl.corp) : pl.name;
+  }
   hideTableau() { $('#tableau').classList.add('hidden'); }
 
   myTurn() { const v = this.view; return v && v.pending.player === v.human && !this.awaitingConfirm; }
@@ -592,4 +652,4 @@ export class App {
   closeModal() { $('#modal').classList.add('hidden'); $('#modal').innerHTML = ''; delete $('#modal').dataset.menu; this.menuKept = null; this.flowModalOpen = false; }
   closeZoom() { $('#zoom').classList.add('hidden'); }
 }
-mixin(App, AppAnim, AppHud, AppHand, AppLog, AppDialogs, AppFlows, AppChrome);
+mixin(App, AppAnim, AppHud, AppHand, AppLog, AppDialogs, AppFlows, AppChrome, AppStart, AppTitle);

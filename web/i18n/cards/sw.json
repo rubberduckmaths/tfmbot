@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Mkutano wa Olympus",
-  "desc": "Unapocheza lebo ya sayansi, ikiwemo hii, ama ongeza rasilimali ya sayansi kwenye kadi hii, ama ondoa rasilimali ya sayansi kutoka kadi hii ili kuchukua kadi."
+  "effects": [
+   "Unapocheza lebo ya sayansi, ikiwemo hii, ama ongeza rasilimali ya sayansi kwenye kadi hii, ama ondoa rasilimali ya sayansi kutoka kadi hii ili kuchukua kadi."
+  ]
  },
  "Physics Complex": {
   "name": "Jengo la Fizikia",
@@ -335,8 +337,7 @@
   "desc": "Ongeza uzalishaji wako wa M€ hatua 1 kwa kila lebo ya anga waliyo nayo WAPINZANI wako."
  },
  "Trans-Neptune Probe": {
-  "name": "Chombo cha Utafiti cha Nje ya Neptuni",
-  "desc": "Chombo cha utafiti cha anga za mbali: kina thamani ya PU 1."
+  "name": "Chombo cha Utafiti cha Nje ya Neptuni"
  },
  "Tropical Resort": {
   "name": "Hoteli ya Kitropiki",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Ndege",
-  "desc": "Punguza uzalishaji wowote wa mimea hatua 2. PU 1 kwa kila mnyama kwenye kadi hii.",
+  "desc": "Punguza uzalishaji wowote wa mimea hatua 2.",
   "actions": [
    "Ongeza mnyama kwenye kadi hii."
   ],

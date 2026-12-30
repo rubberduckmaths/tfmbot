@@ -1,12 +1,13 @@
 // dialogs.js -- App's decision dialogs: setup, draft, research, keeps and buys, triggers, attack targets and
 // other choices, plus the modal / card-picker machinery they share. setupDecision() opens the one the view asks for.
 import { has as tHas, t, tj, tw } from '../i18n.js';
-import { cardActions, cardDesc, cardEl, cardName, cardOrTitles, cardProd } from '../cards/cards.js';
+import { actionOptIcons, cardActions, cardDesc, cardEl, cardName, cardOrTitles, cardProd } from '../cards/cards.js';
 import { $, h, esc } from '../dom.js';
-import { D, AK, trigLater, trigKey } from '../protocol.js';
-import { PCOL, REPLAY, cresName, critName, maName, resName, veOptions } from './shared.js';
+import { D, AK, trigLater, trigKey, COLONY_NAMES } from '../protocol.js';
+import { PCOL, REPLAY, cresName, critName, draftNext, maName, resName, seatOrder, veOptions } from './shared.js';
 import { CARDS_LIST_CORPS } from './content.js';
 import { asset } from '../assets.js';
+import { turChoice, turOrLabel, turSetupParty } from './turmoil_view.js';
 
 export class AppDialogs {
   // "Remove 5 plants from TFMBot (has 7)" / "Remove 2 animals from TFMBot's Small Animals"
@@ -186,12 +187,14 @@ export class AppDialogs {
     const ids = keys.filter((k) => k.startsWith('card:')).map((k) => +k.slice(5));
     this.forced = true;
     if (ids.length === 1 && ids[0] === me.corp) {
+      // what the corporation's own first action does (a player: Aridor's read "draw 3 cards", Inventrix's)
+      const [sub, btn] = { Inventrix: ['fa.inventrix', 'fa.draw'], Aridor: ['fa.aridor', 'fa.aridorGo'], Poseidon: ['fa.poseidon', 'fa.poseidonGo'], Celestic: ['fa.celestic', 'fa.celesticGo'] }[this.db.name(me.corp)] || ['fa.generic', 'fa.go'];
       this.flowModalOpen = true;
       return this.modal((box) => {
         box.appendChild(h('h2', '', esc(t('fa.title', { card: this.db.lname(me.corp) }))));
-        box.appendChild(h('div', 'sub', esc(t('fa.inventrix'))));
+        box.appendChild(h('div', 'sub', esc(t(sub))));
         const foot = h('div', 'foot'); foot.appendChild(h('div', 'info', ''));
-        const go = h('button', 'primary', esc(t('fa.draw'))); go.onclick = () => { this.closeModal(); this.startFlow('card:' + me.corp); };
+        const go = h('button', 'primary', esc(t(btn))); go.onclick = () => { this.closeModal(); this.startFlow('card:' + me.corp); };
         if (canPass) foot.append(this.passFirstBtn());
         foot.append(go); box.appendChild(foot);
       });
@@ -207,7 +210,7 @@ export class AppDialogs {
   // the hint search (the same advice as the bar's 💡) for the whole move, then the option holding the bot's move is
   // lit up -- or, when the bot would do something else entirely, the dialog says what. opts: [{ el, idxs }]
   flowRecInFoot(foot, opts) {
-    const rb = h('button', 'ghost', esc(t('rec.pick')));
+    const rb = h('button', 'ghost bot-aid', esc(t('rec.pick')));
     rb.title = t('rec.flowTitle');
     const info = foot.querySelector('.info');
     rb.onclick = () => {
@@ -254,7 +257,7 @@ export class AppDialogs {
       set(min);
       const foot = h('div', 'foot'), info = h('div', 'info', '');
       foot.appendChild(info);
-      const rb = h('button', 'ghost', esc(t('rec.pick')));
+      const rb = h('button', 'ghost bot-aid', esc(t('rec.pick')));
       rb.title = t('rec.flowTitle');
       rb.onclick = () => {
         rb.disabled = true; rb.textContent = t('rec.thinking');
@@ -308,7 +311,7 @@ export class AppDialogs {
       case D.PLAY_PRELUDE: {
         this.infoFn = null; this.okFn = null;
         const n = v.pending.cards.length;
-        return this.pickModal(esc(t(n > 1 ? 'pp.title' : 'pp.titleLast')), esc(t(n > 1 ? 'pp.sub' : 'pp.subLast')), v.pending.cards, 1, 1, (sel) => this.answer({ a: 'card', card: sel[0] }), null, true);   // (✨ TFMBot's pick: owner 12-19)
+        return this.pickModal(esc(t(n > 1 ? 'pp.title' : 'pp.titleLast')), esc(t(n > 1 ? 'pp.sub' : 'pp.subLast')), v.pending.cards, 1, 1, (sel) => this.answer({ a: 'card', card: sel[0] }), null, true);   // (✨ TFMBot's pick)
       }
       case D.KEEP: {
         const k = v.pending.keep;
@@ -331,7 +334,7 @@ export class AppDialogs {
           this.undoInFoot(foot);
           // TFMBot's pick: buy or discard, the better of the two outcomes by the evaluator (worker.js buyhint; a player)
           if (b.can) {
-            const rb = h('button', 'ghost', esc(t('rec.pick'))); rb.title = t('rec.flowTitle');
+            const rb = h('button', 'ghost bot-aid', esc(t('rec.pick'))); rb.title = t('rec.flowTitle');
             rb.onclick = () => {
               rb.disabled = true; rb.textContent = t('rec.thinking');
               this.buyRec = (pick) => {
@@ -347,6 +350,12 @@ export class AppDialogs {
       }
       case D.ACTION: case D.FG: {
         this.closeModal();
+        // [Colonies] a colony's bonus to answer (a Pluto colony's discard, a Titan / Enceladus / Miranda colony's card to
+        // add to): it is the only move, and it is asked here -- a flow started elsewhere was closed by this very step,
+        // leaving nothing to do
+        if (this.legal?.length && this.legal.every((a) => a.k === AK.COL_BONUS)) return this.colBonusModal();
+        // [Turmoil] a decision the Turmoil step owes (an event's ocean, resources, discard...): asked the same way
+        if (this.legal?.length && this.legal.every((a) => a.k === AK.TCHOICE)) return turChoice(this);
         // a forced move (Tharsis Republic's first city, ...): no menu, go
         // straight to it
         const keys = [...this.entries().keys()], L = this.legal || [];
@@ -438,7 +447,7 @@ export class AppDialogs {
       box.appendChild(row);
       // TFMBot's pick: the bot's own trigger rule, lit up -- the choice stays the player's
       const foot = h('div', 'foot'); foot.appendChild(h('div', 'info', ''));
-      const rb = h('button', 'ghost', esc(t('rec.pick')));
+      const rb = h('button', 'ghost bot-aid', esc(t('rec.pick')));
       rb.title = t('rec.pickTitle');
       rb.onclick = () => { this.recPending = true; rb.disabled = true; rb.textContent = t('rec.thinking'); this.worker.postMessage({ t: 'hint' }); };
       foot.appendChild(rb); this.undoInFoot(foot); box.appendChild(foot);
@@ -469,6 +478,7 @@ export class AppDialogs {
 
   tilePrompt() {
     const v = this.view;
+    if (v.pending.party) return turSetupParty(this);   // ([Turmoil] the party of the delegate the held tile's hex grants)
     const kind = ['city', 'greenery', 'ocean'][v.pending.tile];
     // (the ocean a tile on the Hellas South Pole grants, before that tile goes down)
     this.prompt(v.pending.bo != null ? t('prompt.where', { what: esc(t('what.bonusOcean')) }) : t('prompt.place', { tile: esc(t('tilew.' + kind)) }));
@@ -522,7 +532,7 @@ export class AppDialogs {
     m.appendChild(box);
     build(box);
     // the sticky bottom row gets its own backing only while the dialog scrolls (content passing under it); otherwise it
-    // is part of the frosted dialog -- on the game-over screen its empty left half read as a stray black box (owner)
+    // is part of the frosted dialog -- on the game-over screen its empty left half read as a stray black box
     const scrolls = () => box.classList.toggle('scrolls', box.scrollHeight > box.clientHeight + 2);
     scrolls();
     try { const mo = new MutationObserver(scrolls); mo.observe(box, { childList: true, subtree: true }); new ResizeObserver(scrolls).observe(box); } catch {}
@@ -583,36 +593,47 @@ export class AppDialogs {
 
   setupModal() {
     const v = this.view, me = v.players[v.human];
-    const st = { corp: null, pre: new Set(), buy: new Set() };
+    // one corporation dealt (Beginner Corporation for everyone): already chosen, and it
+    // keeps all 10 cards free; no preludes dealt: none to choose. Beginner without preludes has nothing to choose at all:
+    // the setup goes straight on
+    const npre = (me.dpre || []).length, one = (me.dcorps || []).length === 1 ? me.dcorps[0] : null;
+    const beginner = one != null && this.db.name(one) === 'Beginner Corporation';
+    if (beginner && !npre) return this.answer({ a: 'setup', corp: one, pre: [], buys: [...(me.dproj || [])] });
+    const st = { corp: one, pre: new Set(), buy: new Set(beginner ? me.dproj || [] : []) };
     const box = this.modal(() => {});
     const draw = () => {
       box.innerHTML = '';
       // the map, named here too (a Random map was only visible by hiding the dialog)
       const mapName = this.map?.key && tHas(`map.${this.map.key}.name`) ? t(`map.${this.map.key}.name`) : '';
       box.appendChild(h('h2', '', `${esc(t('setup.title'))}${mapName ? ` <span class="mapbadge">🗺 ${esc(mapName)}</span>` : ''}`));
-      box.appendChild(h('div', 'sub', `${esc(t('setup.sub'))} <a class="cardslist" href="${esc(this.cardsListUrl(me))}" target="_blank" rel="noopener">${esc(t('setup.cardsList'))}</a>`));
+      box.appendChild(h('div', 'sub', `${esc(t(beginner ? 'setup.subBeginner' : npre ? 'setup.sub' : 'setup.subNoPre'))} <a class="cardslist" href="${esc(this.cardsListUrl(me))}" target="_blank" rel="noopener">${esc(t('setup.cardsList'))}</a>`));
       // (each section's heading and row carry s-corp / s-pre / s-proj: the tutorial shows them one at a time)
       box.appendChild(h('div', 'sect s-corp', esc(t('setup.corp'))));
       this.cardRow(box, me.dcorps, '', new Set([st.corp]), (id) => { st.corp = id; draw(); }, {}).classList.add('s-corp');
-      box.appendChild(h('div', 'sect s-pre', esc(t('setup.pre'))));
-      this.cardRow(box, me.dpre, '', st.pre, (id) => { st.pre.has(id) ? st.pre.delete(id) : st.pre.size < 2 && st.pre.add(id); draw(); }).classList.add('s-pre');
-      box.appendChild(h('div', 'sect s-proj', esc(t('setup.proj'))));
-      this.cardRow(box, me.dproj, '', st.buy, (id) => { st.buy.has(id) ? st.buy.delete(id) : st.buy.add(id); draw(); }).classList.add('s-proj');
+      if (npre) {
+        box.appendChild(h('div', 'sect s-pre', esc(t('setup.pre'))));
+        this.cardRow(box, me.dpre, '', st.pre, (id) => { st.pre.has(id) ? st.pre.delete(id) : st.pre.size < 2 && st.pre.add(id); draw(); }).classList.add('s-pre');
+      }
+      box.appendChild(h('div', 'sect s-proj', esc(t(beginner ? 'setup.projBeginner' : 'setup.proj'))));
+      this.cardRow(box, me.dproj, '', st.buy, (id) => { if (beginner) return; st.buy.has(id) ? st.buy.delete(id) : st.buy.add(id); draw(); }).classList.add('s-proj');
       const mc0 = st.corp != null ? this.db.get(st.corp).mc0 : null;
       // the chosen preludes' own fixed M€ (Donation +21, Business Empire -6...: the engine's "imc") count too
       const pmc = [...st.pre].reduce((n, id) => n + (this.db.get(id).imc || 0), 0);
-      const left = mc0 != null ? mc0 + pmc - st.buy.size * 3 : null;
+      // (a card's price by the corporation chosen: Polyphemos 5 M€, TerraLabs Research 1 M€)
+      const cn = st.corp != null ? this.db.name(st.corp) : '', price = cn === 'Polyphemos' ? 5 : cn === 'TerraLabs Research' ? 1 : 3;
+      const spent = beginner ? 0 : st.buy.size * price;
+      const left = mc0 != null ? mc0 + pmc - spent : null;
       const mcTxt = pmc ? `${mc0} ${pmc > 0 ? '+' : '−'} ${Math.abs(pmc)}` : mc0;
       const foot = h('div', 'foot');
-      foot.appendChild(h('div', 'info', st.corp == null ? esc(t('setup.chooseCorp')) : t('setup.info', { corp: esc(this.db.lname(st.corp)), mc: mcTxt, spent: st.buy.size * 3, left: `<b style="color:${left < 0 ? '#ff6b6b' : '#7dffb0'}">${left} M€</b>`, n: st.pre.size })));
+      foot.appendChild(h('div', 'info', st.corp == null ? esc(t('setup.chooseCorp')) : t(npre ? 'setup.info' : 'setup.infoNoPre', { corp: esc(this.db.lname(st.corp)), mc: mcTxt, spent, left: `<b style="color:${left < 0 ? '#ff6b6b' : '#7dffb0'}">${left} M€</b>`, n: st.pre.size })));
       // newcomers: TFMBot fills in the picks it would make (they stay editable)
-      const rec = h('button', 'ghost', esc(t(this.recPending ? 'status.thinking' : 'setup.rec')));
+      const rec = h('button', 'ghost bot-aid', esc(t(this.recPending ? 'status.thinking' : 'setup.rec')));
       rec.title = t('setup.recTitle');
       rec.disabled = !!this.recPending;
       rec.onclick = () => { this.recPending = true; draw(); this.worker.postMessage({ t: 'hint' }); };
       foot.appendChild(rec);
       const ok = h('button', 'primary', esc(t('setup.confirm')));
-      ok.disabled = st.corp == null || st.pre.size !== 2 || mc0 - st.buy.size * 3 < 0;   // (cards are bought from the corporation's M€, before any prelude is played)
+      ok.disabled = st.corp == null || st.pre.size !== Math.min(2, npre) || mc0 - spent < 0;   // (cards are bought from the corporation's M€, before any prelude is played)
       ok.onclick = () => this.answer({ a: 'setup', corp: st.corp, pre: [...st.pre], buys: [...st.buy] });
       foot.appendChild(ok);
       box.appendChild(foot);
@@ -625,7 +646,7 @@ export class AppDialogs {
         const has = (arr, id) => (arr || []).includes(id);
         if (has(me.dcorps, r.corp)) st.corp = r.corp;
         st.pre = new Set((r.pre || []).filter((id) => has(me.dpre, id)));
-        st.buy = new Set((r.buys || []).filter((id) => has(me.dproj, id)));
+        st.buy = new Set(beginner ? me.dproj || [] : (r.buys || []).filter((id) => has(me.dproj, id)));
         this.toast(t('setup.recToast'));
       }
       draw();
@@ -653,13 +674,14 @@ export class AppDialogs {
     const footFn = this.footFn; this.footFn = null;
     const headFn = this.headFn; this.headFn = null;      // (one-shot too: a row on the title line -- the draft's tableau buttons)
     const pickAll = this.pickAll; this.pickAll = null;   // (one-shot: a Select all / Clear toggle -- Sell patents, a player)
-    let recd = null, lastTap = null;
+    let recd = null, lastTap = null, rather = null;      // (rather: [NEWAI] the sell hint -- the move TFMBot would make instead of selling)
     const box = this.modal(() => {});
     const draw = () => {
       box.innerHTML = '';
       if (headFn) headFn(box);
       box.appendChild(h('h2', '', title));
       box.appendChild(h('div', 'sub', sub));
+      if (rather) box.appendChild(h('div', 'sub rather', esc(t('rec.elsewhere', { act: this.actText(rather) }))));
       this.cardRow(box, ids, '', sel, (id) => {
         // a one-card pick (the draft...): double-click / double-tap a card to pick it at once (no confirm needed)
         const now = performance.now();
@@ -676,7 +698,7 @@ export class AppDialogs {
       if (this.infoFn) info.innerHTML = this.infoFn(sel);
       if (footFn) footFn(foot, sel, recd);
       if (rec) {                                    // draft / research / triggers / keeps: the bot's own nets pick
-        const rb = h('button', 'ghost', esc(this.recPending ? t('rec.thinking') : t('rec.pick')));
+        const rb = h('button', 'ghost bot-aid', esc(this.recPending ? t('rec.thinking') : t('rec.pick')));
         rb.title = t('rec.pickTitle'); rb.disabled = !!this.recPending;
         rb.onclick = () => { this.recPending = true; draw(); this.worker.postMessage({ t: 'hint', op: recOp }); };
         foot.appendChild(rb);
@@ -698,7 +720,7 @@ export class AppDialogs {
       foot.appendChild(ok);
       box.appendChild(foot);
     };
-    this.applyPickRec = rec ? (pick, think, quiet) => { this.recPending = false; if (pick) { recd = pick; sel.clear(); for (const id of pick) if (ids.includes(id) && sel.size < max) sel.add(id); if (!sel.size && typeof rec === 'string' && !quiet) this.toast(t(rec), '#fff27a'); } draw(); } : null;
+    this.applyPickRec = rec ? (pick, think, quiet) => { this.recPending = false; if (pick) { recd = pick; rather = think?.other || null; sel.clear(); for (const id of pick) if (ids.includes(id) && sel.size < max) sel.add(id); if (!sel.size && typeof rec === 'string' && !quiet) this.toast(t(rec), '#fff27a'); } draw(); } : null;
     draw();
   }
 
@@ -708,7 +730,7 @@ export class AppDialogs {
   // tableau shows this.view, so app.js mask() still hides everything secret during setup (these come after it)
   tableauPeeks(box) {
     const v = this.view, row = h('div', 'tbpeeks');
-    for (const pid of [v.human, ...v.players.map((p) => p.id).filter((i) => i !== v.human)]) {
+    for (const pid of seatOrder(v)) {
       const b = h('button', 'ghost tbpeek', `<span aria-hidden="true">👁</span> ${esc(this.pname(pid))}`);
       b.type = 'button';
       b.style.setProperty('--pc', PCOL[pid]);
@@ -729,7 +751,7 @@ export class AppDialogs {
     const v = this.view;
     this.infoFn = null; this.okFn = null;
     this.headFn = (box) => this.tableauPeeks(box);
-    this.pickModal(esc(t('draft.title', { n: v.gen })), esc(t('draft.sub')), v.pending.cards, 1, 1,
+    this.pickModal(esc(t('draft.title', { n: v.gen })), (v.players.length > 2 && draftNext(v) != null ? esc(t('draft.subTo', { who: this.pname(draftNext(v)) })) : esc(t('draft.sub'))), v.pending.cards, 1, 1,
       (sel) => this.answer({ a: 'card', card: sel[0] }),
       (box) => {
         if (!v.pending.drafted?.length) return;
@@ -751,15 +773,16 @@ export class AppDialogs {
     // stock the player chooses how to split it): what research may spend comes from the engine (pending.spend), and
     // the engine's own split for k cards (pending.rheat[k]) is what the info line shows and the pay dialog suggests
     const mc = me.res[0], heat = me.res[5], spend = v.pending.spend ?? mc, withHeat = spend > mc;
+    const price = v.pending.price ?? 3;         // (Polyphemos 5, TerraLabs Research 1: the engine's)
     const heatW = (n) => t('take.res', { n, res: resName(5) });
     this.infoFn = (sel) => {
-      const cost = sel.size * 3, left = (withHeat ? spend : mc) - cost, col = left < 0 ? '#ff6b6b' : '#7dffb0';
+      const cost = sel.size * price, left = (withHeat ? spend : mc) - cost, col = left < 0 ? '#ff6b6b' : '#7dffb0';
       if (!withHeat) return `${mc} M€ − ${cost} = <b style="color:${col}">${left} M€</b>`;
       const h0 = v.pending.rheat?.[sel.size];
       const split = cost && h0 >= 0 ? ` · ${esc(t('log.paid', { list: [cost - h0 ? `${cost - h0} M€` : '', h0 ? heatW(h0) : ''].filter(Boolean).join(' + ') }))}` : '';
       return `${mc} M€ + ${esc(heatW(heat))} − ${cost} = <b style="color:${col}">${left}</b>${split}`;
     };
-    this.okFn = (sel) => sel.size * 3 <= spend;
+    this.okFn = (sel) => sel.size * price <= spend;
     this.headFn = (box) => this.tableauPeeks(box);
     this.pickModal(esc(t('research.title', { n: v.gen })), esc(t('research.sub')), v.pending.cards, 0, 4,
       (sel) => (withHeat && sel.length ? this.researchPay(sel) : this.answer({ a: 'research', cards: sel })), null, true);
@@ -767,7 +790,7 @@ export class AppDialogs {
   // [S174] Helion buying research cards with heat in stock: how to pay, in the pay dialog every other Helion payment
   // uses -- the engine's own split suggested, the most M€, the most heat, or any amounts in between (the rest is M€)
   researchPay(sel) {
-    const v = this.view, me = v.players[v.human], mc = me.res[0], heat = me.res[5], cost = sel.length * 3;
+    const v = this.view, me = v.players[v.human], mc = me.res[0], heat = me.res[5], cost = sel.length * (v.pending.price ?? 3);
     const lo = Math.max(0, cost - mc), hi = Math.min(cost, heat);
     const opts = [];
     for (let x = lo; x <= hi; x++) opts.push({ mc: cost - x, steel: 0, ti: 0, heat: x, k: 0 });
@@ -784,6 +807,22 @@ export class AppDialogs {
     const ent = this.entries();
     const ids = [...ent.keys()].filter((k) => k.startsWith('card:')).map((k) => +k.slice(5));
     this.pickModal(esc(t('ppc.title')), esc(t('ppc.sub')), ids, 1, 1, (sel) => this.startFlow('card:' + sel[0]), null, true);
+  }
+
+  // a colony bonus that needs a choice: the card to discard (Pluto: drawn 1, now discard 1), else the card that gets the
+  // tile's resources -- no Cancel, it is not optional
+  colBonusModal() {
+    const v = this.view, L = this.legal, pd = v.col?.pend?.[0] || [], col = COLONY_NAMES[pd[2]] || '';
+    this.flow = null; this.forced = true;
+    if (L.every((a) => a.card != null)) {
+      this.infoFn = null; this.okFn = null;
+      const cards = [...new Set(L.map((a) => a.card))];
+      return this.pickModal(esc(t('col.discardTitle', { col })), esc(t('col.discardSub', { col })), cards, 1, 1, (sel) => {
+        const i = L.findIndex((a) => a.card === sel[0]);
+        if (i >= 0) this.answer({ a: 'action', idx: i });
+      });
+    }
+    this.startFlow('cbonus');
   }
 
   choiceModal(dim, vals) {
@@ -840,7 +879,7 @@ export class AppDialogs {
           if (g) return `${db.lname(v)}${whose} — ${t('choice.resAdd', { n, res: cresName(r, n), d: g[1], m: n + g[1] })}`;
           return `${db.lname(v)}${whose} — ${t('choice.resNow', { n, res: cresName(r, n) })}`;
         }
-        case 'or': return (a0.card != null && cardOrTitles(db.get(a0.card))[v]) || t('choice.option', { n: v + 1 });
+        case 'or': return turOrLabel(this, a0, v) || (a0.card != null && cardOrTitles(db.get(a0.card))[v]) || t('choice.option', { n: v + 1 });
         case 'ai': return t('choice.action', { n: v + 1, text: cardActions(db.get(a0.card))[v] || '' });
         case 'buy': return t(v ? 'choice.yesBuy' : 'choice.no');
         case 'spend': {
@@ -850,6 +889,13 @@ export class AppDialogs {
         case 'var': return String(v);
         // ([AUDIT1] Robinson Industries' tied lowest productions: the button read the engine's word, "megacredits")
         case 'pt': { const i = ['megacredits', 'steel', 'titanium', 'plants', 'energy', 'heat'].indexOf(v); return i >= 0 ? resName(i) : String(v); }
+        // [Colonies] a tile (a colony from a card: Ice Moon, Trading Colony...; Market Manipulation's tracks), a trade's payment,
+        // the track steps before a trade, the card a colony bonus discards
+        case 'tile': case 'mup': case 'mdown': return (d === 'mup' ? '▲ ' : d === 'mdown' ? '▼ ' : '') + (COLONY_NAMES[v] || '?');
+        case 'tpay': return t(['col.payEnergy', 'col.payTi', 'col.payMc', 'col.payFloater'][v] || 'choice.none');
+        case 'steps': return v < 0 ? t('col.stepsAll') : t('col.steps', { n: v });
+        case 'card': return db.lname(v);
+        case 'disc': return db.lname(v[0]);   // (Sponsored Academies: the card it discards)
         case 'xs': return tj(v.map((s) => this.spaceWhere(s)));
         default: return typeof v === 'object' ? JSON.stringify(v) : String(v);
       }
@@ -857,13 +903,16 @@ export class AppDialogs {
     this.flowModalOpen = true;
     this.modal((box) => {
       const src = a0.card != null ? db.get(a0.card) : null;
-      const tk = rw ? 'choice.t.rtcCopy' : 'choice.t.' + dim;
-      box.appendChild(h('h2', '', esc(rw || tHas(tk) ? t(tk) : t('choice.choose'))));   // (t falls back to English)
-      box.appendChild(h('div', 'sub', src ? esc(cardName(src)) + (cardDesc(src) ? ' — ' + esc(cardDesc(src)) : '') : ''));
+      const tk = rw ? 'choice.t.rtcCopy' : dim === 'tile' && a0.free && a0.card != null && db.name(a0.card) === 'Aridor' ? 'choice.t.tileAdd' : 'choice.t.' + dim;
+      const cb = a0.k === AK.COL_BONUS, col = cb ? COLONY_NAMES[this.view.col?.pend?.[0]?.[2]] || '' : '';
+      box.appendChild(h('h2', '', esc(cb ? t('col.addTitle', { col }) : rw || tHas(tk) ? t(tk) : t('choice.choose'))));   // (t falls back to English)
+      const rule = dim === 'ai' && actionOptIcons(src, 0) ? cardActions(src)[0] : src ? cardDesc(src) : '';   // (its action sentence, where the buttons show icons)
+      box.appendChild(h('div', 'sub', cb ? esc(t('col.addSub', { col })) : src ? esc(cardName(src)) + (rule ? ' — ' + esc(rule) : '') : ''));
       const opts = h('div', 'opts'), recOpts = [];
       for (const [k, idxs] of vals) {
         const v = JSON.parse(k);
-        const b = h('button', 'abtn opt', `<span class="nm">${esc(dim === 'steal' ? this.stealText(L[idxs[0]]) : label(dim, v))}</span>`);
+        const ic = dim === 'ai' ? actionOptIcons(src, v) : '';   // (one sentence for both actions: this one's icons)
+        const b = h('button', 'abtn opt', `<span class="nm">${ic ? esc(t('choice.action', { n: v + 1, text: '\u0001' })).replace('\u0001', ic) : esc(dim === 'steal' ? this.stealText(L[idxs[0]]) : label(dim, v))}</span>`);
         if (dim === 'atp' && v != null) b.style.borderColor = PCOL[v];
         b.onclick = () => { f.cands = idxs; this.closeModal(); this.resolve(); };
         opts.appendChild(b); recOpts.push({ el: b, idxs });
@@ -871,7 +920,7 @@ export class AppDialogs {
       const c = h('button', 'ghost', esc(t('btn.cancel')));
       c.onclick = () => this.cancelFlow();
       box.appendChild(opts);
-      const foot = h('div', 'foot'); foot.appendChild(h('div', 'info', '')); foot.appendChild(c); this.flowRecInFoot(foot, recOpts); box.appendChild(foot);
+      const foot = h('div', 'foot'); foot.appendChild(h('div', 'info', '')); if (!cb) foot.appendChild(c); this.flowRecInFoot(foot, recOpts); box.appendChild(foot);
     });
   }
 }

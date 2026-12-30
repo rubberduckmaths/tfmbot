@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olümpose konverents",
-  "desc": "Kui mängid teadussümboli, see kaasa arvatud, kas lisa sellele kaardile teadusressurss või eemalda sellelt kaardilt teadusressurss, et tõmmata kaart."
+  "effects": [
+   "Kui mängid teadussümboli, see kaasa arvatud, kas lisa sellele kaardile teadusressurss või eemalda sellelt kaardilt teadusressurss, et tõmmata kaart."
+  ]
  },
  "Physics Complex": {
   "name": "Füüsikakompleks",
@@ -335,8 +337,7 @@
   "desc": "Suurenda oma M€-tootmist 1 sammu võrra iga VASTASTE kosmosesümboli kohta."
  },
  "Trans-Neptune Probe": {
-  "name": "Neptuunitagune sond",
-  "desc": "Süvakosmose sond: väärt 1 VP."
+  "name": "Neptuunitagune sond"
  },
  "Tropical Resort": {
   "name": "Troopiline kuurort",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Linnud",
-  "desc": "Vähenda ükskõik millise mängija taimetootmist 2 sammu võrra. 1 VP iga sellel kaardil oleva looma kohta.",
+  "desc": "Vähenda ükskõik millise mängija taimetootmist 2 sammu võrra.",
   "actions": [
    "Lisa sellele kaardile loom."
   ],

@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olympus-Konferenz",
-  "desc": "Wenn du ein Wissenschaftssymbol ausspielst, inkl. diesem, lege entweder eine Wissenschaftsressource auf diese Karte oder entferne eine von hier, um eine Karte zu ziehen."
+  "effects": [
+   "Wenn du ein Wissenschaftssymbol ausspielst, inkl. diesem, lege entweder eine Wissenschaftsressource auf diese Karte oder entferne eine von hier, um eine Karte zu ziehen."
+  ]
  },
  "Physics Complex": {
   "name": "Physikkomplex",
@@ -335,8 +337,7 @@
   "desc": "Erhöhe deine M€-Produktion um 1 je Weltraumsymbol deiner GEGNER."
  },
  "Trans-Neptune Probe": {
-  "name": "Trans-Neptun-Sonde",
-  "desc": "Eine Tiefraumsonde: 1 SP wert."
+  "name": "Trans-Neptun-Sonde"
  },
  "Tropical Resort": {
   "name": "Tropenresort",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Vögel",
-  "desc": "Senke eine beliebige Pflanzenproduktion um 2. 1 SP je Tier auf dieser Karte.",
+  "desc": "Senke eine beliebige Pflanzenproduktion um 2.",
   "actions": [
    "Lege ein Tier auf diese Karte."
   ],

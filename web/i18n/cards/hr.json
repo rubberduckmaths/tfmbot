@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Konferencija Olympus",
-  "desc": "Kad odigraš oznaku znanosti, uključujući ovu, dodaj znanstveni resurs na ovu kartu ili ukloni znanstveni resurs s ove karte da izvučeš kartu."
+  "effects": [
+   "Kad odigraš oznaku znanosti, uključujući ovu, dodaj znanstveni resurs na ovu kartu ili ukloni znanstveni resurs s ove karte da izvučeš kartu."
+  ]
  },
  "Physics Complex": {
   "name": "Fizikalni kompleks",
@@ -335,8 +337,7 @@
   "desc": "Povećaj svoju proizvodnju M€ za 1 za svaku oznaku svemira koju imaju tvoji PROTIVNICI."
  },
  "Trans-Neptune Probe": {
-  "name": "Transneptunska sonda",
-  "desc": "Sonda za duboki svemir: vrijedi 1 PB."
+  "name": "Transneptunska sonda"
  },
  "Tropical Resort": {
   "name": "Tropsko odmaralište",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Ptice",
-  "desc": "Smanji proizvodnju biljaka bilo kojeg igrača za 2. 1 PB za svaku životinju na ovoj karti.",
+  "desc": "Smanji proizvodnju biljaka bilo kojeg igrača za 2.",
   "actions": [
    "Dodaj životinju na ovu kartu."
   ],

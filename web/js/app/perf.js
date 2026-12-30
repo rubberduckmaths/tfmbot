@@ -48,6 +48,20 @@ function phases() {
 // page's own rAF cadence: what the player sees), once a page, 3D only; 'perf-frames' (anomalies.jsonl, never a watch
 // event: tools/watch/watch_live.py). Hidden-tab time is not counted (a hidden page's frames stop)
 // (fps / med: the rAF cadence = the screen's refresh; drawFps: the board's drawn frames under the frame cap, fpsMode at hz)
+// what Auto did with the graphics in this visit, and the title's Mars likewise (quality.js note, title.js marsLive): sent when the page is
+// left, if anything is new -- did a computer start low, drop, come back? (12-24; nothing about the player, as the frame reports)
+export const trails = { mars: null };
+const sent = {};
+const sendTrail = () => {
+  for (const [kind, tr] of [['gfx-path', gfx.trail], ['mars-path', trails.mars]]) {
+    if (!tr?.length || sent[kind] === tr.length + ':' + tr[tr.length - 1][0]) continue;
+    sent[kind] = tr.length + ':' + tr[tr.length - 1][0];
+    report(kind, tr.map((x) => x.slice(1, 4).join(' ')).join(' > ').slice(0, 300), { trail: tr, setting: gfx.setting, top: gfx.top, gpu: gfx.gpu || null, onPage: Math.round(performance.now() / 1000),
+      dpr: devicePixelRatio, w: innerWidth, h: innerHeight, cores: navigator.hardwareConcurrency || null, mem: navigator.deviceMemory || null });
+  }
+};
+try { document.addEventListener('visibilitychange', () => { if (document.hidden) sendTrail(); }); addEventListener('pagehide', sendTrail); } catch { /* no DOM */ }
+
 export function watchFrames(board) {
   if (!board || board.flat || watchFrames.on) return;
   watchFrames.on = true;
@@ -101,7 +115,7 @@ export function watchFrames(board) {
 // every 3D load, slow or not ('perf-load', once a page, a few seconds after the board is shown so the bot's first reply
 // can land): the time to the board and its phases, whether Auto's loading-screen benchmark ran (bench: each window's
 // median frame ms; none = a level known or learned on this device), the level, the GPU -- the startup numbers for all
-// loads, where perf-reveal has the slow ones only (owner 10-11: startup time is the biggest issue)
+// loads, where perf-reveal has the slow ones only (startup time is the biggest issue)
 function reportLoad(board, toBoard, hidden0) {
   const R = board?.renderer;
   if (!R) return;

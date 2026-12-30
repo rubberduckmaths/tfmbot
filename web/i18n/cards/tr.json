@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olympus Konferansı",
-  "desc": "Bu dahil bir bilim etiketi oynadığında, ya bu karta bir bilim kaynağı ekle ya da bu karttan bir bilim kaynağı çıkararak bir kart çek."
+  "effects": [
+   "Bu dahil bir bilim etiketi oynadığında, ya bu karta bir bilim kaynağı ekle ya da bu karttan bir bilim kaynağı çıkararak bir kart çek."
+  ]
  },
  "Physics Complex": {
   "name": "Fizik Kompleksi",
@@ -335,8 +337,7 @@
   "desc": "RAKİPLERİNİN sahip olduğu her uzay etiketi için M€ üretimini 1 adım artır."
  },
  "Trans-Neptune Probe": {
-  "name": "Neptün Ötesi Sondası",
-  "desc": "Bir derin uzay sondası: 1 ZP değerinde."
+  "name": "Neptün Ötesi Sondası"
  },
  "Tropical Resort": {
   "name": "Tropik Tatil Köyü",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Kuşlar",
-  "desc": "Herhangi bir bitki üretimini 2 adım azalt. Bu karttaki her hayvan için 1 ZP.",
+  "desc": "Herhangi bir bitki üretimini 2 adım azalt.",
   "actions": [
    "Bu karta bir hayvan ekle."
   ],

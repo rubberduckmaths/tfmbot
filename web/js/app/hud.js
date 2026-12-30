@@ -1,12 +1,15 @@
 // hud.js -- App's always-on screen: the global parameter tracks, the player boards, a player's tableau,
 // the action panel and turn rows, the status line and toasts, and layout() (the globe's insets).
-import { t, tagName, tj } from '../i18n.js';
+import { t, tagName, tj, tw } from '../i18n.js';
 import { CARD_RES_ICON, RES, TAGS, cardActions, cardEl, cardName, cardTags } from '../cards/cards.js';
 import { $, h, esc } from '../dom.js';
 import { D, AK } from '../protocol.js';
 import { SP } from './content.js';
-import { PCOL, PHONE_DRAWER, PMARK_MS, REPLAY, STACK_N, TB_VIEWS, cresName, critName, lsPick, maName, resName, spName, tiedIds } from './shared.js';
+import { PCOL, PHONE_DRAWER, PMARK_MS, REPLAY, STACK_N, TB_VIEWS, cresName, critName, lsPick, maName, pace, resName, seatOrder, spName, tiedIds } from './shared.js';
 import { asset } from '../assets.js';
+import { closeColonyView, openColonyView, refreshColonyView } from './colony_view.js';
+import { openTurmoil, partyName, refreshTurmoil } from './turmoil_view.js';
+import { hatOn } from '../festive.js';
 
 // the phone columns' track colours (app.css .gside --tc): a colour per step, between stops [position 0..1, '#rrggbb']
 const TRACK_RAMP = {
@@ -161,6 +164,41 @@ export class AppHud {
     set('#t-oxy', v.oxy, `${v.oxy}%${mx.oxy ? ' ✓' : ''}`);
     set('#t-ocean', v.oceans, `${v.oceans}/9${mx.ocean ? ' ✓' : ''}`);
     for (const k of ['temp', 'oxy', 'ocean']) $('#t-' + k).classList.toggle('maxed', mx[k]);
+    // [Turmoil] the ruling party and your influence: a chip that opens the Turmoil panel (turmoil_view.js)
+    let tc = $('#t-tur');
+    if (v.tur && !tc) {
+      tc = h('button', 'trk turchip', '<span class="tur-ico" aria-hidden="true">⚖</span><b class="val"></b>'); tc.type = 'button'; tc.id = 't-tur';
+      tc.onclick = () => openTurmoil(this);
+      $('#t-ocean').after(tc);
+    }
+    if (!v.tur && tc) tc.remove();
+    if (v.tur && tc) {
+      tc.querySelector('.val').textContent = partyName(v.tur.ruling);
+      tc.title = t('tur.chipTitle', { ruling: partyName(v.tur.ruling), dominant: partyName(v.tur.dominant), n: v.tur.inf?.[v.human] ?? 0 });
+      tc.setAttribute('aria-label', tc.title);
+    }
+    // [Venus Next] the Venus track (0 to 30 % in steps of 2 %; 8 %: draw a card, 16 %: +1 TR): a compact meter after the oceans.
+    // It does not count toward the end of the game
+    let vt = $('#t-venus');
+    if (v.ven && !vt) {
+      vt = h('div', 'trk', '<span class="ti venus-ico" aria-hidden="true">♀</span><div class="vbar"><i></i><u style="left:26.67%"></u><u style="left:53.33%"></u></div><b class="val"></b>');
+      vt.id = 't-venus'; vt.title = t('top.venusTitle');
+      $('#t-ocean').after(vt);
+    }
+    if (!v.ven && vt) vt.remove();
+    // (the 2D map draws the four cities off Mars in a group beside the board: board2d.js setVenus)
+    this.board.setVenus?.(v.ven ? (v.ven.cities?.length ? v.ven.cities : [-1, -1, -1, -1]) : null, [0, 1, 2, 3].map((i) => t('ven.city.' + i)));
+    this.board.onVenusCity = (i) => { const o = this.view?.ven?.cities?.[i]; this.toast(o >= 0 ? t('ven.cityOf', { city: t('ven.city.' + i), who: this.pname(o) }) : t('ven.city.' + i)); };
+    if (v.ven && vt) {
+      vt.querySelector('.vbar i').style.width = `${Math.round((100 * v.ven.scale) / 30)}%`;
+      vt.querySelector('.val').textContent = `${v.ven.scale}%${v.ven.scale >= 30 ? ' ✓' : ''}`;
+      vt.classList.toggle('maxed', v.ven.scale >= 30);
+      // the four cities off the board (Luna Metropolis, Dawn City, Stratopolis, Maxwell Base) and who built them: in the
+      // meter's tooltip, and named on a tap (the 2D map draws them: board2d.js setVenus; the globe not yet)
+      const built = (v.ven.cities || []).map((o, i) => (o >= 0 ? t('ven.cityOf', { city: t('ven.city.' + i), who: this.pname(o) }) : null)).filter(Boolean);
+      vt.title = t('top.venusTitle') + (built.length ? ' ' + built.join(' · ') : '');
+      vt.onclick = () => this.toast(`${t('ven.track', { n: v.ven.scale })}${built.length ? ' · ' + built.join(' · ') : ''}`);
+    }
     const done = mx.temp && mx.oxy && mx.ocean;
     $('#top').classList.toggle('tfdone', done);
     let ban = $('#tf-done');
@@ -178,7 +216,7 @@ export class AppHud {
     const feed = $('#feed');
     for (const old of [...box.children]) if (old !== feed) old.remove();
     // the human first
-    const order = [v.human, ...v.players.map((p) => p.id).filter((i) => i !== v.human)];
+    const order = seatOrder(v);                         // (you, then the others in turn order after you)
     for (const pid of order) {
       const p = v.players[pid];
       const el = h('div', 'pb');
@@ -193,7 +231,7 @@ export class AppHud {
       // only what is this player's own (whose action, who passed) -- the game phase is in the status bar
       let state = '';
       if (v.phase === 2 && passed) state = `<span class="badge st">${esc(t('pb.passed'))}</span>`;
-      else if (v.phase === 2 && active) state = `<span class="badge st on" title="${esc(t('pb.actionOf', { n: v.an + 1 }))}">●${v.an + 1}/2</span>`;
+      else if (v.phase === 2 && active) state = `<span class="badge st on" title="${esc(t('pb.actionOf', { n: Math.min(2, v.an + 1) }))}">●${Math.min(2, v.an + 1)}/2</span>`;
       else if (v.phase === 4 && active) state = `<span class="badge st on" title="${esc(t('pb.finalGreeneryOn'))}">●<img class="hx" src="${asset('tiles/greenery.png')}" alt=""></span>`;
       // Protected Habitats in play: a shield on the plants cell -- its owner's plants, animals and microbes can't be
       // removed by opponents (a player). A tap names it (touch screens have no tooltip)
@@ -215,7 +253,8 @@ export class AppHud {
       const discLines = (list) => list.map(([c, n]) => `<div class="pl"><span>${esc(cardName(this.db.get(c)))}</span><b>−${n} M€</b></div>`).join('');
       const discOf = (tag) => discs.filter((d) => d[2] === tag), sumOf = (list) => list.reduce((a, d) => a + d[1], 0);
       const allD = discOf('all');
-      const tags = TAGS.map((g, i) => {
+      // (only the counts the engine sends: a game without Venus Next has 12, and no Venus slot)
+      const tags = TAGS.slice(0, p.tags.length).map((g, i) => {
         const dl = discOf(g), dtip = dl.length ? pop(`<h4>${esc(t('pb.popDiscTag', { tag: tagName(g), n: sumOf(dl) }))}</h4>${discLines(dl)}`) : null;
         return `<span class="tg${tagN(i) || dl.length ? '' : ' zero'}" ${dtip != null ? `data-pop="${dtip}" role="button" tabindex="0" aria-label="${esc(t('pb.popDiscTag', { tag: tagName(g), n: sumOf(dl) }))}"` : `title="${esc(g === 'event' ? t('pb.eventsPlayed') : tagName(g))}"`}><img src="${asset(`tags/${g}.png`)}" alt="">${tagN(i)}${dl.length ? `<span class="dsc">−${sumOf(dl)}</span>` : ''}</span>`;
       }).join('');
@@ -236,11 +275,12 @@ export class AppHud {
       for (const [r, list] of Object.entries(pileKinds)) { const tot = list.reduce((a, [, n]) => a + n, 0); pileId[r] = pop(`<h4>${esc(`${tot} ${cresName(r === 'wild' ? 'resource' : r, tot)}`)}</h4>${list.map(([id, n]) => `<div class="pl"><span>${esc(cardName(this.db.get(id)))}</span><b>${n}</b></div>`).join('')}`); }
       const piles = pileList.map(([id, n]) => { const r = CARD_RES_ICON[this.db.get(id).res]; return `<span class="pile" data-pop="${pileId[r]}" role="button" tabindex="0" aria-label="${esc(`${cardName(this.db.get(id))}: ${n} ${cresName(r === 'wild' ? 'resource' : r, n)}`)}"><img src="${asset(`res/${r}.png`)}" alt=""><b>${n}</b></span>`; }).join('');
       el.innerHTML = `
-        <div class="hd"><span class="nm" style="color:${PCOL[pid]}">${esc(this.pname(pid))}</span>${first}<span class="corp" title="${esc(corp)}">${esc(corp)}</span>
+        <div class="hd"><span class="nm" style="color:${PCOL[pid]}">${esc(this.pname(pid))}</span>${first}${this.pname(pid) === corp ? '' : `<span class="corp" title="${esc(corp)}">${esc(corp)}</span>`}
           <span class="badge tr" title="${esc(t('pb.trTitle'))}"><img src="${asset('res/tr.png')}" alt="">${esc(t('pb.tr', { n: p.tr }))}</span><span class="badge vp" title="${esc(t('pb.vpTitle'))}">${esc(t('pb.vp', { n: p.vp.total }))}</span>${state}</div>
         <div class="res">${res}</div>
         <div class="tags">${tags}</div>
         <div class="foot">${handChip}<span class="fc" title="${esc(t('pb.cities'))}"><img class="hx" src="${asset('tiles/city.png')}" alt=""><b>${p.cities}</b></span><span class="fc" title="${esc(t('pb.greeneries'))}"><img class="hx" src="${asset('tiles/greenery.png')}" alt=""><b>${p.greens}</b></span>${actsChip}</div>${piles ? `<div class="piles">${piles}</div>` : ''}`;
+      if (pid !== v.human && !this.replay?.on) hatOn(el.querySelector('.hd .nm'));   // (festive.js: the holidays only)
       const sh = el.querySelector('.rc .shield');
       if (sh) sh.addEventListener('click', (e) => { e.stopPropagation(); this.toast(guard, '#9be7a8'); });   // (not the board's tableau toggle)
       this.uiFx.panel(el, pid, p);
@@ -308,7 +348,10 @@ export class AppHud {
   // which stays as it is underneath, and closed only by the ✕, Esc or a press outside (no close on mouse-out);
   // false = from a player board; left out (a redraw: the view switch, a language change) = as it was
   showTableau(pid, over) {
-    const p = this.view.players[pid], tb = $('#tableau');
+    // (a panel of the game before: the menu closing over it is a mouse-over, and its timer ends in the next game, which may
+    // have fewer players -- a page error 12-27)
+    const p = this.view?.players?.[pid], tb = $('#tableau');
+    if (!p) { this.tableauPid = null; this.hideTableau(); return; }
     this.tableauPid = pid;
     if (over != null) tb.classList.toggle('over', !!over);
     tb.innerHTML = '';
@@ -319,7 +362,7 @@ export class AppHud {
     const vp = p.vp;
     const mode = (this.tbView ||= lsPick('tableauView', TB_VIEWS, 'cards'));
     tb.dataset.view = mode;
-    const hd2 = tb.appendChild(h('h2', '', `<span style="color:${PCOL[pid]}">${esc(this.pname(pid))}</span> <small>${p.corp >= 0 ? esc(this.db.lname(p.corp)) : ''} · ${esc(t('pb.tr', { n: p.tr }))} · ${esc(t('pb.vp', { n: vp.total }))}</small>`));
+    const hd2 = tb.appendChild(h('h2', '', `<span style="color:${PCOL[pid]}">${esc(this.pname(pid))}</span> <small>${p.corp >= 0 && this.db.lname(p.corp) !== this.pname(pid) ? esc(this.db.lname(p.corp)) + ' · ' : ''}${esc(t('pb.tr', { n: p.tr }))} · ${esc(t('pb.vp', { n: vp.total }))}</small>`));
     // the view switch (Cards / Stacked / Names): every player's tableau, remembered
     const sw = hd2.appendChild(h('span', 'tbview', Object.entries(TB_VIEWS).map(([k, key]) => `<button type="button" data-v="${k}" class="${k === mode ? 'on' : ''}" aria-pressed="${k === mode}">${esc(t(key))}</button>`).join('')));
     sw.setAttribute('role', 'group');
@@ -334,10 +377,10 @@ export class AppHud {
       this.showTableau(pid);
     };
     // the VP breakdown reads as points ("Milestones: 5 VP", not "Milestones 5" -- a count it isn't)
-    tb.appendChild(h('div', 'vpb', ['tr', 'cards', 'green', 'city', 'ms', 'aw'].map((k) => `<span>${esc(t('vp.' + k))}: <b>${esc(t('pb.vp', { n: vp[k] }))}</b></span>`).join('')));
+    tb.appendChild(h('div', 'vpb', ['tr', 'cards', 'green', 'city', 'ms', 'aw', ...(vp.tur != null ? ['tur'] : [])].map((k) => `<span>${esc(t('vp.' + k))}: <b>${esc(t('pb.vp', { n: vp[k] }))}</b></span>`).join('')));
     // the player's tags in play (phones hide them on the boards): the board's own tag row
     const tagN = (i) => (TAGS[i] === 'event' ? (p.events || []).length : p.tags[i]);
-    tb.appendChild(h('div', 'tags tbtags', TAGS.map((g, i) => `<span class="tg${tagN(i) ? '' : ' zero'}" title="${esc(g === 'event' ? t('pb.eventsPlayed') : tagName(g))}"><img src="${asset(`tags/${g}.png`)}" alt="">${tagN(i)}</span>`).join('')));
+    tb.appendChild(h('div', 'tags tbtags', TAGS.slice(0, p.tags.length).map((g, i) => `<span class="tg${tagN(i) ? '' : ' zero'}" title="${esc(g === 'event' ? t('pb.eventsPlayed') : tagName(g))}"><img src="${asset(`tags/${g}.png`)}" alt="">${tagN(i)}</span>`).join('')));
     const resOf = (c) => p.cres[c.id] ?? (c.res >= 0 && c.res != null && c.type === 2 ? 0 : undefined);
     const cardOf = (id) => { const c = this.db.get(id); return cardEl(c, { resCount: resOf(c), used: p.act.includes(id), vpNow: p.cvp?.[id], onClick: (card) => this.zoomCard(card) }); };
     // Names: one line per card -- its colour, name, tags, resources on it, printed VP, "used"
@@ -427,11 +470,20 @@ export class AppHud {
         case AK.HEAT: key = 'heat'; break;
         case AK.PASS: key = 'pass'; break;
         case AK.END: key = 'end'; break;
+        case AK.TRADE: key = 'trade:' + a.tile; break;
+        case AK.BUILD_COL: key = 'bcol:' + a.tile; break;
+        case AK.COL_BONUS: key = 'cbonus'; break;
+        // [Turmoil] a delegate to a party, the ruling party's action, an answer to a Turmoil decision
+        case AK.SEND: key = 'deleg:' + a.party; break;
+        case AK.PARTY: key = 'pact'; break;
+        case AK.TCHOICE: key = 'tch'; break;
         default: key = 'k' + a.k;
       }
       if (!m.has(key)) m.set(key, []);
       m.get(key).push(i);
     });
+    // [Turmoil] a party's free delegate (the lobby's, once a generation) stands in for its paid one
+    for (const [key, idxs] of m) if (key.startsWith('deleg:')) { const free = idxs.filter((x) => this.legal[x].or === 0); if (free.length && free.length < idxs.length) m.set(key, free); }
     return m;
   }
 
@@ -442,6 +494,83 @@ export class AppHud {
     const tog = $('#actions-toggle'); if (tog) tog.textContent = t('btn.closeDrawer');
     const blk = $(sel);
     if (blk) setTimeout(() => a.scrollTo({ top: blk.offsetTop - 6, behavior: 'smooth' }), 60);
+  }
+
+  // [Colonies, /experimental] the tiles in play: name, track (the trade income it gives now), colonies (owner colours, in build
+  // order, up to 3), the trade fleet parked there; Trade and Build buttons when that move is legal now. A colony bonus you owe
+  // (after a trade) opens its choice at once
+  // a colony benefit [op, res, qty] in words (tfmc colonies.h TFM_CB_*: 1 production, 2 resources, 3 resources on a card, 4 draw
+  // cards, 5 draw and discard one, 6 an ocean)
+  colBenefit(op, res, qty, cardRes) {
+    const CR = { 6: 'animal', 8: 'microbe', 10: 'floater', 7: 'wild' };
+    switch (op) {
+      case 1: return t('col.gProd', { n: qty, res: resName(res, qty) });
+      case 2: return t('col.gRes', { n: qty, res: resName(res, qty) });
+      case 3: return t('col.gCard', { n: qty, res: cresName(CR[cardRes] || 'resource', qty) });
+      case 4: return t('col.gDraw', { n: qty });
+      case 5: return t('col.gDrawDiscard', { n: qty });
+      case 6: return t('col.gOcean');
+      default: return '';
+    }
+  }
+  colGives(tl) {
+    if (!tl.tr) return '';
+    if (!tl.active) return `<span>${esc(t('col.inactive', { res: cresName({ 6: 'animal', 8: 'microbe', 10: 'floater' }[tl.cr] || 'resource', 2) }))}</span>`;
+    const tr = this.colBenefit(tl.tr[0], tl.tr[1][tl.track], tl.tr[2][tl.track], tl.cr);
+    const nb = Math.min(tl.owners.length, 2), bd = tl.owners.length < 3 ? this.colBenefit(tl.b[0], tl.b[1], tl.b[2 + nb], tl.cr) : '';
+    const cb = this.colBenefit(tl.cb[0], tl.cb[1], tl.cb[2], tl.cr);
+    return [tr && `<span>${esc(t('col.tradeNow', { what: tr }))}</span>`, cb && `<span>${esc(t('col.ownerBonus', { what: cb }))}</span>`,
+      bd && `<span>${esc(t('col.buildGives', { what: bd }))}</span>`].filter(Boolean).join('');
+  }
+
+  // the whole trade track of a colony tile: what each step pays, the current step lit, the steps the track cannot fall below
+  // (your colonies) dimmed. [op, res[7], qty[7]] as colBenefit reads them
+  colTrackCells(tl) {
+    const RI = ['megacredit', 'steel', 'titanium', 'plant', 'power', 'heat'], CRI = { 6: 'animal', 8: 'microbe', 10: 'floater' };
+    return Array.from({ length: 7 }, (_, k) => {
+      const op = tl.tr[0], res = tl.tr[1][k], q = tl.tr[2][k];
+      const icon = op === 1 || op === 2 ? RI[res] : op === 3 ? CRI[tl.cr] || 'wild' : 'card';
+      const tip = `${t('col.stepN', { n: k })}: ${this.colBenefit(op, res, q, tl.cr)}`;
+      return `<span class="tk${k === tl.track ? ' on' : ''}${k < tl.owners.length ? ' floor' : ''}${op === 1 ? ' pr' : ''}" title="${esc(tip)}"><b>${q}</b><img src="${asset(`res/${icon}.png`)}" alt=""></span>`;
+    }).join('');
+  }
+
+  renderColonies(ent) {
+    const v = this.view, cb = v.col, blk = $('#col-blk');
+    if (!blk) return;
+    blk.classList.toggle('hidden', !cb);
+    if (!cb) { closeColonyView(true); return; }
+    const fl = cb.pl.map((p, i) => `<span style="color:${PCOL[i]}">${esc(this.pname(i))} ${p.fleet - p.used}/${p.fleet}</span>`).join(' · ');
+    $('#colfleet').innerHTML = `${esc(t('col.fleets'))} ${fl}<br><span class="cprice">${esc(t('col.price'))}</span>`;
+    this.colEnt = ent;   // (the big view's Trade / Build buttons: colony_view.js)
+    const box = $('#cols'); box.innerHTML = '';
+    for (const tl of cb.tiles) {
+      const row = h('div', 'colt' + (tl.active ? '' : ' off'));
+      const track = this.colTrackCells(tl);
+      const owners = tl.owners.map((o) => `<b class="cdot" style="background:${PCOL[o]}" title="${esc(this.pname(o))}"></b>`).join('');
+      const visit = tl.visitor >= 0 ? `<span class="cvis" style="color:${PCOL[tl.visitor]}" title="${esc(tw('col.visitor', { who: this.pname(tl.visitor) }, this.isYou(tl.visitor)))}">⛴</span>` : '';
+      // (the name: a button that opens the tile's big view, colony_view.js; a press on the row's track does the same)
+      row.innerHTML = `<button type="button" class="cnm" data-col="${tl.id}" aria-label="${esc(t('col.viewOpen', { col: tl.name }))}" title="${esc(t('col.viewOpen', { col: tl.name }))}">${esc(tl.name)}<span class="cvo" aria-hidden="true">⤢</span></button>${owners}${visit}<span class="ctrack" title="${esc(t('col.track', { n: tl.track }))}">${track}</span>`;
+      row.onclick = (e) => { if (e.target.closest('.cbtns')) return; this.audio.tick(); openColonyView(this, tl.id, row.querySelector('.cnm')); };
+      // what it gives: trading now (at the track), its colony owners on every trade, building there
+      const give = this.colGives(tl);
+      if (give) row.insertAdjacentHTML('beforeend', `<div class="cgive">${give}</div>`);
+      const bt = h('span', 'cbtns');
+      for (const [key, label] of [['trade:' + tl.id, 'col.trade'], ['bcol:' + tl.id, 'col.build']]) {
+        if (!ent.has(key)) continue;
+        const b = h('button', 'ghost cact', esc(t(label)));
+        b.dataset.k = key; b.title = t(label + 'Title', { col: tl.name });
+        b.setAttribute('aria-label', `${t(label)}: ${tl.name}`);
+        b.onclick = () => { this.audio.tick(); this.startFlow(key); };
+        bt.appendChild(b);
+      }
+      row.appendChild(bt);
+      row.setAttribute('aria-label', `${tl.name}. ${t('col.track', { n: tl.track })}. ${t('col.colonies', { n: tl.owners.length })}`);
+      box.appendChild(row);
+    }
+    refreshColonyView();
+    refreshTurmoil(this);
+    // (a colony bonus to answer is asked by setupDecision: colBonusModal)
   }
 
   renderActions() {
@@ -457,6 +586,8 @@ export class AppHud {
     tb.innerHTML = `<div class="who">${who}</div><div class="sub">${sub}</div><div class="row"></div>`;
     const row = tb.querySelector('.row');
     const btn = (label, key, cls = 'ghost') => { if (!ent.has(key)) return; const b = h('button', cls, label); b.dataset.k = key; b.onclick = () => this.startFlow(key); row.appendChild(b); };
+    // [Venus Next] World Government Terraforming (after production, the first player): one global parameter, for nobody
+    if (this.wgtDue()) for (let i = 0; i < 4; i++) btn(esc(t(`wgt.${i}`)), 'sp:' + (8 + i), 'primary');
     btn(esc(t('act.plants')), 'plants');
     btn(esc(t('act.heat')), 'heat');
     btn(esc(t('act.endTurn')), 'end');
@@ -467,15 +598,35 @@ export class AppHud {
     if (!row.children.length) row.remove();
 
     // standard projects
+    // [Turmoil] Reds ruling: a TR step costs 3 M€ more -- shown on the projects that raise a parameter still open
+    // (Asteroid, Aquifer, Greenery, Air Scrapping) and on the two conversions; the engine charges it with the action
+    const redsOn = v.tur?.ruling === 4;
+    const redsSp = (i) => redsOn && ((i === 2 && v.temp < 8) || (i === 3 && v.oceans < 9) || (i === 4 && v.oxy < 14) || (i === 7 && v.ven && v.ven.scale < 30));
+    const spCost = (i, cost) => (typeof cost === 'number' ? `${cost}${redsSp(i) ? ` <b class="redstax" title="${esc(t('tur.redsTax'))}">+3</b>` : ''} M€` : esc(t('sp.0.cost')));
+    this.spCostHtml = spCost;
     const sps = $('#sps'); sps.innerHTML = '';
     SP.forEach((sp, i) => {
       const key = i === 0 ? null : 'sp:' + i;
       const enabled = i === 0 ? [...ent.keys()].some((k) => k.startsWith('sell:')) : ent.has(key);
-      const b = h('button', 'abtn', `<span class="nm">${esc(spName(i))}<span class="prog">${esc(t(`sp.${i}.what`))}</span></span><span class="cost">${typeof sp.cost === 'number' ? sp.cost + ' M€' : esc(t('sp.0.cost'))}</span>`);
+      const b = h('button', 'abtn', `<span class="nm">${esc(spName(i))}<span class="prog">${esc(t(`sp.${i}.what`))}</span></span><span class="cost">${spCost(i, sp.cost)}</span>`);
       b.disabled = !enabled; b.dataset.k = 'sp:' + i;   // (data-k: what the tutorial points at)
       b.onclick = () => (i === 0 ? this.sellFlow() : this.startFlow(key));
       sps.appendChild(b);
     });
+    // [Colonies] Build Colony is a standard project too (17 M€): one button; the tile is asked when more than one allows it
+    if (v.col) {
+      const b = h('button', 'abtn', `<span class="nm">${esc(spName(6))}<span class="prog">${esc(t('sp.6.what'))}</span></span><span class="cost">17 M€</span>`);
+      b.disabled = ![...ent.keys()].some((k) => k.startsWith('bcol:')); b.dataset.k = 'sp:6';
+      b.onclick = () => this.buildColFlow();
+      sps.appendChild(b);
+    }
+    // [Venus Next] Air Scrapping (15 M€): raise Venus one step
+    if (v.ven) {
+      const b = h('button', 'abtn', `<span class="nm">${esc(spName(7))}<span class="prog">${esc(t('sp.7.what'))}</span></span><span class="cost">${spCost(7, 15)}</span>`);
+      b.disabled = !ent.has('sp:7'); b.dataset.k = 'sp:7';
+      b.onclick = () => this.startFlow('sp:7');
+      sps.appendChild(b);
+    }
     // blue actions
     const blues = $('#blues'); blues.innerHTML = '';
     const me = v.players[v.human];
@@ -484,7 +635,7 @@ export class AppHud {
       const card = this.db.get(c);
       const used = me.act.includes(c);
       // cards that collect resources show how many they hold (GHG Bacteria, Regolith Eaters, NRB, Psychrophiles...)
-      const RICON = { 6: 'animal', 8: 'microbe', 9: 'science', 10: 'floater', 7: 'wild' };
+      const RICON = { 6: 'animal', 8: 'microbe', 9: 'science', 10: 'floater', 7: 'wild', 11: 'camp' };
       const held = card.res != null && card.res >= 0 && RICON[card.res] ? `<span class="resbadge" title="${esc(t('blue.onCard', { n: me.cres[c] ?? 0 }))}"><img src="${asset(`res/${RICON[card.res]}.png`)}" alt="">${me.cres[c] ?? 0}</span>` : '';
       const b = h('button', 'abtn', `<span class="nm">${esc(cardName(card))}<span class="prog">${esc(cardActions(card)[0] || t('blue.action'))}</span></span>${held}<span class="cost">${used ? esc(t('blue.used')) : ''}</span>`);
       b.disabled = !ent.has('blue:' + c); b.dataset.k = 'blue:' + c;
@@ -492,6 +643,7 @@ export class AppHud {
       blues.appendChild(b);
     }
     $('#blue-blk').classList.toggle('hidden', !actCards.length);
+    this.renderColonies(ent);
     // the same actions in the turn row, so an unused card action is never forgotten:
     // one button per action card not yet used this generation, lit when it is legal now
     // three rows: card actions + conversions + claimable milestones / standard projects / undo + confirm + turn enders
@@ -502,8 +654,14 @@ export class AppHud {
       b.onclick = () => { this.audio.tick(); onclick(); }; into.appendChild(b); return b;
     };
     const inAction = pk === D.ACTION || pk === D.FG;
-    if (ent.has('plants')) chip(esc(t('chip.plants', { n: this.db.name(me.corp) === 'EcoLine' ? 7 : 8 })), true, () => this.startFlow('plants')).dataset.k = 'plants';
-    if (ent.has('heat')) chip(esc(t('chip.heat')), true, () => this.startFlow('heat')).dataset.k = 'heat';
+    // [Venus Next] World Government Terraforming: its four choices lead the strip (phones: the turn box is in the drawer)
+    if (this.wgtDue()) for (let i = 0; i < 4; i++) { const key = 'sp:' + (8 + i); if (ent.has(key)) chip(esc(t(`wgt.${i}`)), true, () => this.startFlow(key), 'primary cact wgt').dataset.k = key; }
+    // [Turmoil] a delegate to send (the panel picks the party), the ruling party's action
+    if (v.tur && [...ent.keys()].some((k) => k.startsWith('deleg:'))) chip(`⚖ ${esc(t('tur.chipSend'))}`, true, () => openTurmoil(this), 'ghost cact', t('tur.title')).dataset.k = 'deleg';
+    if (v.tur && ent.has('pact')) chip(esc(t('tur.policyAct', { text: t('tur.polAct.' + v.tur.ruling) })), true, () => this.startFlow('pact'), 'ghost cact').dataset.k = 'pact';
+    const redsConv = (on) => (on ? ` <b class="redstax" title="${esc(t('tur.redsTax'))}">+3 M€</b>` : '');
+    if (ent.has('plants')) chip(esc(t('chip.plants', { n: this.db.name(me.corp) === 'EcoLine' ? 7 : 8 })) + redsConv(v.tur?.ruling === 4 && v.oxy < 14), true, () => this.startFlow('plants')).dataset.k = 'plants';
+    if (ent.has('heat')) chip(esc(t('chip.heat')) + redsConv(v.tur?.ruling === 4 && v.temp < 8), true, () => this.startFlow('heat')).dataset.k = 'heat';
     if (pk !== D.OVER) for (const c of actCards) {
       if (me.act.includes(c)) continue;
       const card = this.db.get(c);
@@ -517,12 +675,14 @@ export class AppHud {
         const enabled = i === 0 ? [...ent.keys()].some((k) => k.startsWith('sell:')) : ent.has(key);
         return { i, sp, enabled, go: () => (i === 0 ? this.sellFlow() : this.startFlow(key)) };
       });
+      if (v.col) spItems.push({ i: 6, sp: { cost: 17 }, enabled: [...ent.keys()].some((k) => k.startsWith('bcol:')), go: () => this.buildColFlow() });
+      if (v.ven) spItems.push({ i: 7, sp: { cost: 15 }, enabled: ent.has('sp:7'), go: () => this.startFlow('sp:7') });
       // one chip that opens a picker of the six (phones first: the milestones / awards chips then fit without scrolling;
       // then everywhere -- user: a row of six was a lot to read)
       spMenu = chip(`${esc(t('panel.sp'))} ▸`, spItems.some((x) => x.enabled), () => (this.spPickItems ? this.closeSpPick() : this.openSpPick(spMenu, spItems)), 'ghost cact sp spmenu', t('panel.sp'), spRow);
       if (this.spPickItems && !spMenu.disabled) this.openSpPick(spMenu, spItems);   // (re-rendered while open: refresh it)
       // milestones you can claim right now (only those), on the card actions' row: one row fewer to read -- FIRST in it, the
-      // left end being the one in view (owner 10-16: they came after every card action, often off the screen's edge)
+      // left end being the one in view (they came after every card action, often off the screen's edge)
       v.ms.forEach((m, i) => {
         const key = 'ms:' + (v.map * 5 + i);
         if (ent.has(key)) chip(`🏆 ${esc(maName(m.name))} <span class="cost">8</span>`, true, () => this.startFlow(key), 'ghost cact ms', t('chip.claimTitle', { ms: maName(m.name) }), strip).dataset.k = key;
@@ -563,7 +723,7 @@ export class AppHud {
         + (m.owner >= 0 ? t('ms.claimedBy', { who: this.pname(m.owner) }) : t(v.msn >= 3 ? 'ms.allClaimed' : 'ms.claimFor'));
       b.title = full;
       if (!ent.has(key)) b.classList.add('off');
-      // grey only what you can't claim: you don't meet it yet, or the three are claimed (owner 10-10: claimable ones read in
+      // grey only what you can't claim: you don't meet it yet, or the three are claimed (claimable ones read in
       // white even off your turn, claimed ones in full too); a click still claims only when it's a legal move now
       if (m.owner < 0 && !(m.v[v.human] >= m.thr && v.msn < 3)) b.classList.add('dim');
       b.onclick = () => (ent.has(key) ? this.startFlow(key) : this.toast(full.replace(/\n/g, ' · ')));
@@ -593,6 +753,29 @@ export class AppHud {
 
   // the standard projects picker above the "Standard projects ▸" chip; a pick starts the same flow as the side panel's
   // buttons (sellFlow / startFlow). Closes on a pick, on Escape, or on a press outside it -- which does nothing else (eatPress)
+  // Build Colony from the standard projects: straight to the one tile that allows it, else a pick of the tiles
+  buildColFlow() {
+    const ent = this.entries(), tiles = (this.view.col?.tiles || []).filter((tl) => ent.has('bcol:' + tl.id));
+    if (tiles.length === 1) { this.startFlow('bcol:' + tiles[0].id); return; }
+    if (!tiles.length) return;
+    this.closeModal();
+    this.modal((box) => {
+      box.appendChild(h('h2', '', esc(t('col.buildPick'))));
+      box.appendChild(h('div', 'sub', esc(t('col.buildPickSub'))));
+      const list = h('div', 'colpick');
+      for (const tl of tiles) {
+        const give = this.colBenefit(tl.b[0], tl.b[1], tl.b[2 + Math.min(tl.owners.length, 2)], tl.cr);
+        const b = h('button', 'ghost', `<b>${esc(tl.name)}</b><small>${esc(give)}</small>`);
+        b.onclick = () => { this.closeModal(); this.startFlow('bcol:' + tl.id); };
+        list.appendChild(b);
+      }
+      box.appendChild(list);
+      const foot = h('div', 'foot'); foot.appendChild(h('div', 'info', ''));
+      const c = h('button', 'ghost', esc(t('btn.cancel'))); c.onclick = () => this.closeModal();
+      foot.appendChild(c); box.appendChild(foot);
+    });
+  }
+
   openSpPick(anchor, items) {
     let p = $('#sppick');
     if (!p) {
@@ -606,7 +789,7 @@ export class AppHud {
     anchor.classList.add('on');
     p.innerHTML = `<div class="hd">${esc(t('panel.sp'))}</div>`;
     for (const { i, sp, enabled, go } of items) {
-      const b = h('button', 'ghost spi', `<span class="nm">${esc(spName(i))}<small>${esc(t(`sp.${i}.what`))}</small></span><span class="cost">${typeof sp.cost === 'number' ? sp.cost + ' M€' : esc(t('sp.0.cost'))}</span>`);
+      const b = h('button', 'ghost spi', `<span class="nm">${esc(spName(i))}<small>${esc(t(`sp.${i}.what`))}</small></span><span class="cost">${this.spCostHtml ? this.spCostHtml(i, sp.cost) : typeof sp.cost === 'number' ? sp.cost + ' M€' : esc(t('sp.0.cost'))}</span>`);
       b.dataset.sp = i; b.disabled = !enabled;
       b.onclick = () => { this.audio.tick(); this.closeSpPick(); go(); };
       p.appendChild(b);
@@ -627,8 +810,12 @@ export class AppHud {
     removeEventListener('keydown', this.spPickKey, true);
   }
 
+  // [Venus Next] is the pending decision the World Government's (the view's ven.due, the human first player's to make)?
+  wgtDue() { const v = this.view; return !!(v?.ven?.due && v.pending.kind === D.ACTION && v.pending.player === v.human); }
   decisionText() {
     const v = this.view, k = v.pending.kind;
+    if (this.wgtDue()) return t('dec.wgt');
+    if (v.tur?.pend && v.pending.kind === D.ACTION && v.pending.player === v.human) return t(v.tur.pend.kind === 7 ? 'dec.turBonus' : 'dec.tur');   // [Turmoil] a global event's decision; a delegate bonus space's party
     const key = { [D.SETUP]: 'dec.setup', [D.TILE]: 'dec.tile', [D.PRELUDE_PLAY]: 'dec.preludePlay', [D.BONUS]: 'dec.bonus', [D.DRAFT]: 'dec.draft', [D.RESEARCH]: 'dec.research',
       [D.ACTION]: 'dec.action', [D.FG]: 'dec.fg', [D.KEEP]: 'dec.keep', [D.TRIGGER]: 'dec.trigger', [D.BUY]: 'dec.buy', [D.PLAY_PRELUDE]: 'dec.playPrelude' }[k];
     return key ? t(key, { tile: t('tilew.' + ['city', 'greenery', 'ocean'][v.pending.tile]), n: v.an + 1 }) : '';
@@ -638,8 +825,27 @@ export class AppHud {
     $('#btn-undo').disabled = !this.canUndo || this.botThinking;
     $('#btn-confirm').classList.toggle('hidden', !this.awaitingConfirm);
     $('#btn-confirm').textContent = t(this.confirmWhat === 'preludes' ? 'btn.confirmPre' : 'btn.confirmTurn');
+    const sk = $('#btn-skip'), can = this.canSkipGen();
+    sk.classList.toggle('hidden', !can);
+    if (can) { const v = this.view, last = v.temp >= 8 && v.oxy >= 14 && v.oceans >= 9; sk.disabled = this.skipTo != null; sk.textContent = last ? '⏭' : '⏭ ' + t('gen.banner', { n: v.gen + 1 }); }   // (the last generation: no next one to name)
     $('#btn-hint').classList.toggle('hidden', !(this.myTurn() && [D.ACTION, D.FG, D.TILE].includes(this.view.pending.kind)));
   }
+
+  // "Skip to the next generation": you have passed and the others still play -- their moves show at once, without their animations and
+  // sounds (the log keeps every line). They still think as long as ever: only the showing is skipped. app.js present() ends it
+  canSkipGen() {
+    const v = this.view;
+    return !!v && REPLAY == null && !this.tut && !this.finishing && !this.awaitingConfirm && v.stage === 2 && v.phase === 2 && !!((v.passed >> v.human) & 1)
+      && v.pending.kind !== D.OVER && v.pending.player !== v.human;
+  }
+  skipGen() {
+    if (this.skipTo != null || !this.canSkipGen()) return;
+    this.skipTo = this.view.gen;
+    this.audio.tick();
+    pace.flush();
+    this.renderTurnCtl();
+  }
+  endSkip() { if (this.skipTo == null) return; this.skipTo = null; pace.skip = false; }
 
   // the turn status in the top bar, short -- "Action 1 of 2", "Confirm your turn", "TFMBot to move", "Draft"... -- where
   // "Terraforming complete" shows, which takes the spot once it's there (user: the long instruction is easy to work out,
@@ -664,7 +870,9 @@ export class AppHud {
   // the short name of the decision in front of you (the long one: decisionText)
   shortDecision() {
     const v = this.view, k = v.pending.kind;
-    if (k === D.ACTION) return t('pb.actionOf', { n: v.an + 1 }).replace(/^●\s*/, '');   // ("● action 1 of 2": app.css capitalizes it)
+    if (this.wgtDue()) return t('pb.wgt');
+    if (v.tur?.pend && k === D.ACTION && v.pending.player === v.human) return t(v.tur.pend.kind === 7 ? 'pb.turBonus' : 'pb.tur');
+    if (k === D.ACTION) return t('pb.actionOf', { n: Math.min(2, v.an + 1) }).replace(/^●\s*/, '');   // ("● action 1 of 2": app.css capitalizes it)
     const key = { [D.SETUP]: 'pb.setup', [D.DRAFT]: 'pb.draft', [D.RESEARCH]: 'pb.research', [D.FG]: 'pb.finalGreenery' }[k];
     return key ? t(key) : this.decisionText();
   }
@@ -700,6 +908,9 @@ export class AppHud {
     // the parameter columns (phones held upright): from under the player boards down to above the turn strips (undo
     // row + up to two action strips: a fixed reserve, so they don't jump per turn); the board fits between them
     const side = this.placeTracks(matchMedia(PHONE_DRAWER).matches);
+    // the 2D map draws the parameters round the board (board2d.js setRim): all three, or with the phone
+    // columns only the ocean row
+    this.board.setRim?.(side ? 'oceans' : innerHeight <= 500 ? 'side' : 'full');
     if (side) {
       // (just under the boards: the status is in the top bar now -- a replay keeps room for its caption)
       const top = r('#players').bottom + (REPLAY != null ? 40 : 6);

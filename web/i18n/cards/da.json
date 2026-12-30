@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olympus-konferencen",
-  "desc": "Når du spiller et videnskabssymbol, inklusive dette, lægger du enten en videnskabsressource på dette kort eller fjerner en videnskabsressource fra dette kort for at trække et kort."
+  "effects": [
+   "Når du spiller et videnskabssymbol, inklusive dette, lægger du enten en videnskabsressource på dette kort eller fjerner en videnskabsressource fra dette kort for at trække et kort."
+  ]
  },
  "Physics Complex": {
   "name": "Fysikkompleks",
@@ -335,8 +337,7 @@
   "desc": "Øg din M€-produktion 1 trin for hvert rumsymbol, dine MODSTANDERE har."
  },
  "Trans-Neptune Probe": {
-  "name": "Trans-Neptun-sonde",
-  "desc": "En sonde til det dybe rum: 1 VP værd."
+  "name": "Trans-Neptun-sonde"
  },
  "Tropical Resort": {
   "name": "Tropisk resort",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Fugle",
-  "desc": "Sænk en vilkårlig spillers planteproduktion 2 trin. 1 VP pr. dyr på dette kort.",
+  "desc": "Sænk en vilkårlig spillers planteproduktion 2 trin.",
   "actions": [
    "Læg et dyr på dette kort."
   ],

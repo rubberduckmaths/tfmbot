@@ -3,9 +3,11 @@
 import { has as tHas, isEnglish, t, tj, tw } from '../i18n.js';
 import { cardName, cardOrTitles } from '../cards/cards.js';
 import { $, h, esc } from '../dom.js';
-import { D, AK } from '../protocol.js';
+import { D, AK, COLONY_NAMES, SP_WGT } from '../protocol.js';
 import { ATTACK_RE, SP } from './content.js';
-import { FEED_KEY, PCOL, REPLAY, cresName, maName, report, resName, signed, spName, spaceName } from './shared.js';
+import { evOf } from './turmoil_view.js';
+const TUR_PARTIES = ['mars-first', 'scientists', 'unity', 'greens', 'reds', 'kelvinists'];   // (Turmoil: turmoil_view.js PARTIES)
+import { FEED_KEY, PCOL, REPLAY, cresName, maName, maSlot, report, resName, signed, spName, spaceName } from './shared.js';
 
 export class AppLog {
   // ---------------------------------------------------------------- log
@@ -77,10 +79,11 @@ export class AppLog {
             return t('log.played', { who, card: card(a.card), extra: `${tgt}${where}${this.paidText(a)}` }) + ve;
           }
           // (a corporation's free first city -- Tharsis Republic -- comes as a free City project: say what it is)
-          case AK.SP: if (a.free) return t('log.firstCity', { who, card: card(v.players[p].corp), extra: a.space != null ? sp(a.space) : '' });
+          case AK.SP: if (a.sp >= SP_WGT) return t('log.wgt', { who, what: esc(t(`wgt.${a.sp - SP_WGT}`)), extra: a.space != null ? sp(a.space) : '' });   // (World Government Terraforming: also 'free')
+            if (a.free) return t('log.firstCity', { who, card: card(v.players[p].corp), extra: a.space != null ? sp(a.space) : '' });
             return a.sp === 0 ? t('log.sold', { who, card: p === v.human ? card(a.disc[0]) : esc(t('log.aPatent')) }) : t('log.sp', { who, sp: esc(spName(a.sp)), extra: `${a.space != null ? sp(a.space) : ''}${this.paidText(a)}` });
-          case AK.MS: return t('log.claimed', { who, ms: esc(maName(v.ms[a.ma % 5].name)), extra: this.paidText(a) });
-          case AK.AW: return t('log.funded', { who, aw: esc(maName(v.aw[a.ma % 5].name)), extra: this.paidText(a) });
+          case AK.MS: return t('log.claimed', { who, ms: esc(maName(v.ms[maSlot(a.ma, v)].name)), extra: this.paidText(a) });
+          case AK.AW: return t('log.funded', { who, aw: esc(maName(v.aw[maSlot(a.ma, v)].name)), extra: this.paidText(a) });
           case AK.BLUE:
             // Business Network / Inventors' Guild in one move (the bot's): what became of the card it looked at
             // (bought or not). Yours has its own buy step (log.bought / log.discarded)
@@ -91,6 +94,16 @@ export class AppLog {
           case AK.PASS: return t('log.passed', { who });
           // ending the turn after one action: "skipped their second action" -- it shows the stall (a player)
           case AK.END: return t(pv?.an === 1 && pv.pending?.player === p ? 'log.skip2' : 'log.ended', { who });
+          case AK.TRADE: return t('log.colTrade', { who, col: esc(COLONY_NAMES[a.tile] || '?'), extra: this.paidText(a) });
+          case AK.BUILD_COL: return t('log.colBuild', { who, col: esc(COLONY_NAMES[a.tile] || '?'), extra: this.paidText(a) });
+          case AK.COL_BONUS: return t('log.colBonus', { who: `<b style="color:${PCOL[a.bp ?? p]}">${esc(this.pname(a.bp ?? p))}</b>` });
+          // [Turmoil]
+          case AK.SEND: return t(a.or === 0 ? 'log.delegateFree' : 'log.delegate', { who, party: esc(t('party.' + TUR_PARTIES[a.party])), extra: this.paidText(a) });
+          case AK.PARTY: return t('log.partyAct', { who, party: esc(t('party.' + TUR_PARTIES[a.party])), extra: this.paidText(a) });
+          case AK.TCHOICE:
+            // (a delegate bonus space's party, Vastitas Borealis: the answer names it)
+            if (pv?.tur?.pend?.kind === 7 && a.or != null) return t('log.delegateBonus', { who, party: esc(t('party.' + TUR_PARTIES[a.or])) });
+            return t('log.turChoice', { who: `<b style="color:${PCOL[a.bp ?? p]}">${esc(this.pname(a.bp ?? p))}</b>` });
         }
     }
     return '';
@@ -102,7 +115,10 @@ export class AppLog {
     if (!(act.k === AK.PLAY || act.k === AK.BLUE) || act.card == null) return '';
     const cd = this.db.get(act.card), text = act.k === AK.BLUE ? (cd.actions || [])[act.ai || 0] || '' : cd.description || '';
     if (!ATTACK_RE.test(text)) return '';
-    const victim = b.players.find((p) => p.id !== L.player), was = a.players[victim.id], nm0 = esc(this.pname(victim.id));
+    // the attacked player: the move's target, else (2 players) the one opponent; 3+ players with no target named: no note
+    const victim = b.players.find((p) => act.atp != null && act.atp !== L.player ? p.id === act.atp : p.id !== L.player);
+    if (!victim || (b.players.length > 2 && act.atp == null)) return '';
+    const was = a.players[victim.id], nm0 = esc(this.pname(victim.id));
     const changed = victim.res.some((x, r) => x !== was.res[r]) || victim.prod.some((x, r) => x !== was.prod[r]) || JSON.stringify(victim.cres) !== JSON.stringify(was.cres);
     // aimed at the mover itself (nobody else had that production; "decrease ANY" is mandatory): the card's −1 and its
     // own +1 cancel in the production line, so without this the play looks like it did nothing (a player, Power
@@ -247,7 +263,7 @@ export class AppLog {
     return parts.join(' · ');
   }
 
-  // [FXLOG1, owner 10-31] every step of the last move, in the engine's order, grouped by what caused it -- so effects that
+  // [FXLOG1] every step of the last move, in the engine's order, grouped by what caused it -- so effects that
   // cancel out still show ("Viral Enhancers: +1 plant · Moss: +1 plant prod, −1 plant"). v.fx rows (tw_api, engine
   // tfmc tools/fxlog1): [kind, src_kind, player, res, aux, delta, src_card, card]. The price is the line's own "paid".
   fxText(v) {
@@ -274,6 +290,8 @@ export class AppLog {
     // Catapult's plant or steel) has no such text: it is listed, under the card, before what it gave
     const payShown = [AK.PLAY, AK.SP, AK.MS, AK.AW].includes(v.last?.act?.k);
     for (let [k, sk, pl, res, aux, d, sc, card] of F) {
+      // [Colonies] a trade's fee / a colony's price: a payment with the tile as aux -- listed under the tile
+      if (sk === S_PAY && sc < 0 && aux >= 0 && aux < COL.length && [AK.TRADE, AK.BUILD_COL].includes(v.last?.act?.k)) sk = S_COL;
       if ((sk === S_PAY && (payShown || sc < 0)) || (k === DRAW && drawnShown)) continue;
       if (sk === S_PAY) sk = S_CARD;
       const key = `${sk}:${sc}:${sk === S_TILE || sk === S_SP || sk === S_COL ? aux : ''}`;
@@ -336,14 +354,18 @@ export class AppLog {
   revealText(v) {
     if (!(v.reveal && v.reveal.cards?.length)) return '';
     if (this.lookBuy(v)) return '';                    // (the move's own line says it: "… and bought it")
-    const R = v.reveal, vis = (d) => R.pub || d === v.human || R.player === v.human;
-    // [owner 10-15] draws the engine's own trigger choices made (TFMBot's Olympus Conference / Mars University: v.eng): their
+    // a card that went into ANOTHER player's hand (Sponsored Academies: every opponent draws one; a colony owner's bonus at
+    // Pluto) is that player's own line below, and named to that player only.
+    // A trade's discards are the colony owners' too
+    const R = v.reveal, me = v.human, vis = (d) => d === me || (d < 0 ? R.pub || (R.player === me && v.last?.act?.k !== AK.TRADE) : R.pub && d === R.player);
+    const ownCards = R.cards.filter(([, d]) => d < 0 || d === R.player), others = [...new Set(R.cards.map(([, d]) => d).filter((d) => d >= 0 && d !== R.player))];
+    // draws the engine's own trigger choices made (TFMBot's Olympus Conference / Mars University: v.eng): their
     // own lines after this one (engLines); this line says the card's own draw only. A card the play drew and Mars University
     // then discarded is the play's draw here and Mars University's discard there
     const eng = R.player !== v.human && v.last?.player === R.player ? v.eng || [] : [];
     const engN = eng.reduce((s, e) => s + e[1], 0), fresh = eng.reduce((s, e) => s + (e[3] || 0), 0);
-    let kept = R.cards.filter(([, d]) => d >= 0), disc = R.cards.filter(([, d]) => d < 0);
-    if (engN) { kept = R.cards.slice(0, Math.max(0, kept.length - engN + fresh)).map(([c]) => [c, R.player]); disc = disc.slice(fresh); }
+    let kept = ownCards.filter(([, d]) => d >= 0), disc = ownCards.filter(([, d]) => d < 0);
+    if (engN) { kept = ownCards.slice(0, Math.max(0, kept.length - engN + fresh)).map(([c]) => [c, R.player]); disc = disc.slice(fresh); }
     const names = (arr) => {
       const seen = arr.filter(([c, d]) => c >= 0 && vis(d)).map(([c]) => `<b>${esc(this.db.lname(c))}</b>`), hid = arr.length - seen.length;   // (-1: a private draw inside a public reveal)
       return tj([...seen, ...(hid ? [esc(hid === 1 ? t('rv.aCard') : t('rv.nCards', { n: hid }))] : [])]);
@@ -356,9 +378,10 @@ export class AppLog {
       : `${t('rv.drew', { names: names(kept) })} · ${t('reveal.from', { src: trgName, what: '+' + trgN })}`);
     else if (kept.length) bits.push(t(R.pub ? 'rv.kept' : 'rv.drew', { names: names(kept) }));
     if (disc.length) bits.push(t('rv.discarded', { names: names(disc) }));
+    for (const p of others) bits.push(`<b style="color:${PCOL[p]}">${esc(this.pname(p))}</b> ${t('rv.drew', { names: names(R.cards.filter(([, d]) => d === p)) })}`);
     return bits.length ? `<span class="rvlog">${R.pub ? esc(t('rv.revealed')) : ''}${bits.join(' · ')}</span>` : '';
   }
-  // [owner 10-15] TFMBot's play set off its own Olympus Conference / Mars University (the engine chose for it): a line each,
+  // TFMBot's play set off its own Olympus Conference / Mars University (the engine chose for it): a line each,
   // in the order they resolve -- after the card's own draw, Olympus Conference's, then Mars University's -- as the
   // player's own answers are logged
   engLines(v) {
@@ -392,13 +415,21 @@ export class AppLog {
   logStep(v, step) {
     // research purchases, told only once every player has chosen
     const pv = this.prevLogView; this.prevLogView = v;
+    // [Turmoil] the Turmoil step, told once the new generation is there: the event that resolved, the party now ruling and
+    // its chairman, the event now current
+    if (pv?.tur && v.tur && v.gen > pv.gen) {
+      const ev = evOf(pv.tur.cur), now = evOf(v.tur.cur), ch = v.tur.chairman;
+      const who = ch === 5 ? esc(t('tur.neutral')) : `<b style="color:${PCOL[ch]}">${esc(this.pname(ch))}</b>`;
+      if (ev) this.pushFeed(t('log.turEvent', { name: `<b>${esc(ev.name)}</b>`, text: esc(ev.text) }), '', '#c9a86a', pv.gen);
+      this.pushFeed(t('log.turRuling', { party: `<b>${esc(t('party.' + TUR_PARTIES[v.tur.ruling]))}</b>`, who }), now ? esc(t('log.turNext', { name: now.name })) : '', '#c9a86a', pv.gen);
+    }
     // the bot's setup, one row per choice, once its choices are no longer secret
     if (pv && pv.stage === 0 && v.stage !== 0) {
       for (const pl of v.players) {
         if (pl.id === v.human) continue;
         const nm = `<b style="color:${PCOL[pl.id]}">${esc(this.pname(pl.id))}</b>`, card = (id) => `<b>${esc(this.db.lname(id))}</b>`;
         if (pl.corp >= 0) this.pushFeed(t('log.chose', { who: nm, card: card(pl.corp) }), '', PCOL[pl.id], v.gen);
-        if (this.heldRevealLog) { this.pushFeed(`${nm}: ${this.heldRevealLog}`, '', PCOL[pl.id], v.gen); this.heldRevealLog = null; }
+        if (this.heldRevealLog) { this.pushFeed(`${nm}: ${this.heldRevealLog}`, '', PCOL[pl.id], v.gen); this.heldRevealLog = null; try { localStorage.removeItem(FEED_KEY + '.held'); } catch {} }
       }
     }
     // the bot's preludes resolve in turn order (one engine step may resolve
@@ -431,7 +462,7 @@ export class AppLog {
       const passed = (this.draftPassed || []).filter((d) => d.g === v.gen);
       if (pack.length > 1) lo = t('log.draftOffered', { list: pack.map(nm).join(', ') });
       const took1 = passed.find((d) => d.cards.length === pack.length + 1 && pack.every((c) => d.cards.includes(c)))?.cards.find((c) => !pack.includes(c));
-      const bot = v.players.find((x) => x.id !== v.human);
+      const bot = v.players.length === 2 && v.players.find((x) => x.id !== v.human);   // (3+ players: other bots pick in between)
       if (took1 != null && bot) took = t('log.draftBotTook', { who: `<b style="color:${PCOL[bot.id]}">${esc(this.pname(bot.id))}</b>`, card: nm(took1) });
       this.draftPassed = [...passed, { g: v.gen, cards: pack.filter((c) => c !== v.last.card) }];
     }
@@ -439,7 +470,7 @@ export class AppLog {
     // other was TFMBot's -- said once your research shows which one you got
     if (v.pending?.kind === D.RESEARCH && v.pending.player === v.human && this.draftPassed?.length) {
       const two = this.draftPassed.find((d) => d.g === v.gen && d.cards.length === 2 && d.cards.filter((c) => v.pending.cards?.includes(c)).length === 1);
-      const bot = v.players.find((x) => x.id !== v.human);
+      const bot = v.players.length === 2 && v.players.find((x) => x.id !== v.human);
       if (two && bot) {
         const who = `<b style="color:${PCOL[bot.id]}">${esc(this.pname(bot.id))}</b>`, nm = (id) => `<b>${esc(this.db.lname(id))}</b>`;
         took = t('log.draftBotTook', { who, card: nm(two.cards.find((c) => !v.pending.cards.includes(c))) });
@@ -463,7 +494,7 @@ export class AppLog {
     // what this move revealed / drew, by name where the viewer may see it
     // (the bot's secret setup: held until its choices are shown)
     const rv = this.revealText(v);
-    if (rv && v.stage === 0 && v.last.player !== v.human) this.heldRevealLog = rv;
+    if (rv && v.stage === 0 && v.last.player !== v.human) { this.heldRevealLog = rv; if (REPLAY == null) try { localStorage.setItem(FEED_KEY + '.held', rv); } catch {} }   // (kept across a reload)
     else if (rv) alt = rv + (alt ? `<br>${alt}` : '');
     if (took) alt = alt ? `${alt}<br>${took}` : took;   // (TFMBot's draft pick: in the feed too -- a player missed it there)
     const it = { t: t1, alt, th, ...(lo ? { lo } : {}), c: PCOL[v.last.player] || '#666', g: v.gen, m: v.moves };   // (m: the move -- the tutorial points at its line)
@@ -538,17 +569,23 @@ export class AppLog {
     const db = this.db;
     let s;
     switch (a.k) {
-      case AK.PLAY: s = hideCards && a.free ? t('act.bonusPrelude') : t('act.play', { card: db.lname(a.card) }); break;   // (the bot's other two bonus preludes stay hidden)
+      case AK.PLAY: s = hideCards && a.free ? t('act.bonusPrelude') : t('act.play', { card: db.lname(a.card) }) + (a.disc?.length && !hideCards ? t('act.playDiscard', { card: db.lname(a.disc[0]) }) : ''); break;   // (Sponsored Academies names its discard; the bot's stays hidden)   // (the bot's other two bonus preludes stay hidden)
       // (Tharsis Republic's first action comes as a free City project: owner, the replay analysis called it a standard project.
       // The only corporation with one -- named even where the corporations aren't chosen yet: the replay's marks, drawn at its start)
-      case AK.SP: s = a.free ? t('act.firstCity', { card: cardName(db.byAnyName('Tharsis Republic')) }) : a.sp === 0 ? (hideCards ? t('act.sellN', { n: a.disc.length }) : t('act.sell', { cards: tj(a.disc.map((c) => db.lname(c))) })) : t('act.sp', { sp: spName(a.sp) }); break;
-      case AK.MS: s = t('act.claim', { ms: maName(this.view.ms[a.ma % 5].name) }); break;
-      case AK.AW: s = t('act.fund', { aw: maName(this.view.aw[a.ma % 5].name) }); break;
+      case AK.SP: s = a.sp >= SP_WGT ? t(`wgt.${a.sp - SP_WGT}`) : a.free ? t('act.firstCity', { card: cardName(db.byAnyName('Tharsis Republic')) }) : a.sp === 0 ? (hideCards ? t('act.sellN', { n: a.disc.length }) : t('act.sell', { cards: tj(a.disc.map((c) => db.lname(c))) })) : t('act.sp', { sp: spName(a.sp) }); break;
+      case AK.MS: s = t('act.claim', { ms: maName(this.view.ms[maSlot(a.ma, this.view)].name) }); break;
+      case AK.AW: s = t('act.fund', { aw: maName(this.view.aw[maSlot(a.ma, this.view)].name) }); break;
       case AK.BLUE: s = t('act.use', { card: db.lname(a.card) }); break;
       case AK.PLANTS: s = t('act.plantsGreen'); break;
       case AK.HEAT: s = t('act.heatTemp'); break;
       case AK.PASS: return t('act.pass');
       case AK.END: return t('act.end');
+      case AK.TRADE: s = t('act.colTrade', { col: COLONY_NAMES[a.tile] || '?' }); break;
+      case AK.BUILD_COL: s = t('act.colBuild', { col: COLONY_NAMES[a.tile] || '?' }); break;
+      case AK.COL_BONUS: return t('act.colBonus');
+      case AK.SEND: return t('act.delegate', { party: t('party.' + TUR_PARTIES[a.party]) });
+      case AK.PARTY: return t('act.partyAct', { party: t('party.' + TUR_PARTIES[a.party]) });
+      case AK.TCHOICE: return t('act.turChoice');
       default: return '?';
     }
     // the detail that tells two variants of the same action apart

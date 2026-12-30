@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Comhdháil Olympus",
-  "desc": "Nuair a imríonn tú clib eolaíochta, an ceann seo san áireamh, cuir acmhainn eolaíochta leis an gcárta seo, nó bain acmhainn eolaíochta den chárta seo chun cárta a tharraingt."
+  "effects": [
+   "Nuair a imríonn tú clib eolaíochta, an ceann seo san áireamh, cuir acmhainn eolaíochta leis an gcárta seo, nó bain acmhainn eolaíochta den chárta seo chun cárta a tharraingt."
+  ]
  },
  "Physics Complex": {
   "name": "Coimpléasc fisice",
@@ -335,8 +337,7 @@
   "desc": "Méadaigh do tháirgeadh M€ 1 chéim in aghaidh gach clib spáis atá ag do CHÉILÍ COMHRAIC."
  },
  "Trans-Neptune Probe": {
-  "name": "Taiscéalaí tras-Neiptiún",
-  "desc": "Taiscéalaí domhainspáis: is fiú 1 PB é."
+  "name": "Taiscéalaí tras-Neiptiún"
  },
  "Tropical Resort": {
   "name": "Ionad saoire trópaiceach",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Éin",
-  "desc": "Laghdaigh táirgeadh plandaí aon imreora 2 chéim. 1 PB in aghaidh gach ainmhí ar an gcárta seo.",
+  "desc": "Laghdaigh táirgeadh plandaí aon imreora 2 chéim.",
   "actions": [
    "Cuir ainmhí leis an gcárta seo."
   ],

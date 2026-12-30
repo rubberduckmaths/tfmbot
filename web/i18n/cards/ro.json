@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Conferința Olympus",
-  "desc": "Când joci un simbol Știință, inclusiv acesta, fie adaugi o resursă de știință pe această carte, fie înlături o resursă de știință de pe această carte ca să tragi o carte."
+  "effects": [
+   "Când joci un simbol Știință, inclusiv acesta, fie adaugi o resursă de știință pe această carte, fie înlături o resursă de știință de pe această carte ca să tragi o carte."
+  ]
  },
  "Physics Complex": {
   "name": "Complex de fizică",
@@ -335,8 +337,7 @@
   "desc": "Crește-ți producția de M€ cu 1 treaptă pentru fiecare simbol Spațiu pe care îl au ADVERSARII tăi."
  },
  "Trans-Neptune Probe": {
-  "name": "Sondă transneptuniană",
-  "desc": "O sondă pentru spațiul îndepărtat: valorează 1 PV."
+  "name": "Sondă transneptuniană"
  },
  "Tropical Resort": {
   "name": "Stațiune tropicală",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Păsări",
-  "desc": "Scade cu 2 trepte producția de plante a oricărui jucător. 1 PV pentru fiecare animal de pe această carte.",
+  "desc": "Scade cu 2 trepte producția de plante a oricărui jucător.",
   "actions": [
    "Adaugă un animal pe această carte."
   ],

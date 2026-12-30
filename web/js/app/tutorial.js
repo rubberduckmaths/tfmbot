@@ -14,7 +14,7 @@ import { has as tHas, t, tj, tagName } from '../i18n.js';
 import { TAGS, cardName } from '../cards/cards.js';
 import { $, h, esc } from '../dom.js';
 import { D } from '../protocol.js';
-import { FEED_KEY, Q, SAVE_KEY, boot, report } from './shared.js';
+import { FEED_KEY, Q, SAVE_KEY, TUT_KIND, boot, report } from './shared.js';
 import { actionReasons, actionWords, amt, cardNote, cardReasons, corpReasons, describeCard, effectPhrases, facts, preludeReasons, prodAmt, skipReason, tagIcon, tt, typeWords } from './tut_advice.js';
 import { MECHS } from './tut_mech.js';
 
@@ -23,13 +23,25 @@ import { MECHS } from './tut_mech.js';
 // (TUTORIAL_NOTES.md); an engine release that changes the deck can change this deal -- the texts fall back to
 // generic ones, but re-check it
 export const TUT_GAME = { seed: 1497622583, map: 0, first: 1, corps: ['EcoLine', 'Helion'] };
+// the tutorials, variations of one guided game (the same deal; the modes differ):
+//   basics    the essentials: Beginner Corporation (42 M-euro, the ten cards free), no preludes -- the setup is answered for
+//             the player (the corporation and all ten cards), straight into the game, every rule explained as it comes up
+//   full      the full game: the corporation, the starting cards and the preludes chosen, the opening tour (below)
+//   colonies  the full game with Colonies (2 players), plus the colony lessons (tut_mech.js col*)
+// A new expansion needs its own entry here (and its lessons): TUTORIAL_PLAN.md
+export const TUT_KINDS = {
+  basics: { modes: { beginner: true, nopre: true } },
+  full: { modes: {} },
+  colonies: { modes: { colonies: true } },
+};
+export const TUT_MODES = TUT_KINDS[TUT_KIND || 'full'].modes;
 // the tutorial's gentler TFMBot (worker.js softPick / softCap): at a main-turn action it plays, half the time, a random
 // one of its search's top 5 moves (moves its own search weighed -- never a random legal move), and it passes once it
 // has taken 5 actions in a generation. Measured against the full TFMBot (16 games, TUTORIAL_NOTES.md): it lost all 16,
 // by 58 VP on average (80 to 138) -- about the gap between a newcomer and the full TFMBot. Fewer search sims would
 // not do it: 16 sims scored 4-6 against 4096 (-9 VP). Its hints to the player stay full strength
 export const TUT_BOT = { q: 0.5, cap: 5 };
-const STORE = 'tfmweb.tut', VER = 1;
+const STORE = 'tfmweb.tut' + (TUT_KIND && TUT_KIND !== 'full' ? '.' + TUT_KIND : ''), VER = 1;
 // is a note's target part of the open dialog itself (the score table): then the dialog doesn't hide it
 function inDialog(target) {
   let el = typeof target === 'function' ? target() : typeof target === 'string' ? $(target) : target;
@@ -96,7 +108,7 @@ export class Tutorial {
   leave() { location.href = location.pathname; }                         // the real game (your own save, untouched)
   // the tutorial from the very beginning: its own progress, save and feed cleared (shared.js: in the tutorial SAVE_KEY / FEED_KEY
   // are the tutorial's own -- your real game's save is never touched), the same deal again, the intro first
-  restart() { try { for (const k of [STORE, SAVE_KEY, FEED_KEY]) localStorage.removeItem(k); } catch {} location.href = location.pathname + '?tutorial&new'; }
+  restart() { try { for (const k of [STORE, SAVE_KEY, FEED_KEY]) localStorage.removeItem(k); } catch {} location.href = location.pathname + `?tutorial=${TUT_KIND || 'full'}&new`; }
 
   onView(prev, v, m) {
     if (!this.on) return;
@@ -109,9 +121,10 @@ export class Tutorial {
     this.pump();
   }
   begin(v) {
-    // the curated texts were written for this deal: an engine release that deals something else is worth a look
+    // the curated texts were written for this deal: an engine release that deals something else is worth a look (the full tutorial only:
+    // Colonies' own corporations change the deal of the same seed, and the basics one has the Beginner Corporation)
     const me = v.players[v.human];
-    if (v.pending.kind === D.SETUP && me?.dcorps?.length && me.dcorps.map((id) => this.app.db.name(id)).join() !== TUT_GAME.corps.join()) report('tutorial-deal', `seed ${TUT_GAME.seed} now deals ${me.dcorps.map((id) => this.app.db.name(id)).join(' / ')}`);
+    if (v.pending.kind === D.SETUP && (TUT_KIND || 'full') === 'full' && me?.dcorps?.length && me.dcorps.map((id) => this.app.db.name(id)).join() !== TUT_GAME.corps.join()) report('tutorial-deal', `seed ${TUT_GAME.seed} now deals ${me.dcorps.map((id) => this.app.db.name(id)).join(' / ')}`);
     // a restored tutorial game carries on where it was; a new one starts with the slides
     if (v.stage !== 0 || v.pending.kind !== D.SETUP) { if (this.st.sec === 'intro' || this.st.sec === 'opening') { this.st.sec = 'game'; this.save(); } }
     if (this.st.sec === 'intro') {
@@ -259,8 +272,17 @@ export class Tutorial {
       { title: tt('intro.bot.title'), body: tt('intro.bot.body'), target: bot, onShow: () => this.reveal('bot', 'feed') },
       { title: tt('intro.go.title'), body: tt('intro.go.body'), target: null, next: tt('ui.letsGo'), place: 'low' },
     ];
+    if (TUT_KIND === 'basics') notes[notes.length - 1] = { title: tt('intro.go.title'), body: tt('intro.goBasics.body'), target: null, next: tt('ui.letsGo'), place: 'low' };
     const r = await this.seq(notes, { skip: tt('ui.skipIntro'), label: (i, n) => tt('intro.label', { i: i + 1, n }) });
     if (r === 'off') return;
+    // the essentials: no setup choices -- Beginner Corporation and all ten cards, answered here, then the game
+    if (TUT_KIND === 'basics' && app.view?.pending.kind === D.SETUP) {
+      const v = app.view, me = v.players[v.human];
+      this.st.sec = 'game'; this.save();
+      this.focus(['actions', 'turnctl', 'odds', 'hand']);
+      app.worker.postMessage({ t: 'answer', a: 'setup', corp: me.dcorps[0], pre: [], buys: (me.dproj || []).slice(), at: v.moves });
+      return;
+    }
     this.st.sec = 'opening'; this.save();
     this.focus(['actions', 'turnctl', 'odds', 'hand']);
     app.setupDecision();

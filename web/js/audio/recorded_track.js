@@ -20,6 +20,7 @@ export class RecordedTrack {
     this.el.addEventListener('error', () => { if (this.name && this.el.src !== SILENT) this._done(true); });
   }
   get current() { return this.name; }
+  place() { return this.name && this.el.src !== SILENT && this.el.currentTime > 0 ? { name: this.name, at: Math.round(this.el.currentTime * 10) / 10 } : null; }
   // from a user gesture (Audio.startMusic): lets the element play later, outside one
   unlock() {
     if (this.unlocked) return;
@@ -33,13 +34,15 @@ export class RecordedTrack {
     p.cancelScheduledValues(now); p.setValueAtTime(p.value, now); p.setTargetAtTime(v, now, tc);
   }
   // start the piece in `delay` s (the engine's own track is fading out meanwhile)
-  play(name, file, delay = 0) {
+  // at: from this second of it
+  play(name, file, delay = 0, at = 0) {
     this.stop(0.05);
     this.name = name;
     this._t = setTimeout(() => {
       this._t = null;
       if (this.name !== name) return;
       this.el.src = asset(file);
+      if (at > 0) this.el.addEventListener('loadedmetadata', () => { if (this.name === name && at < this.el.duration - 5) this.el.currentTime = at; }, { once: true });
       const now = this.ctx.currentTime, g = this.g.gain;
       g.cancelScheduledValues(now); g.setValueAtTime(0, now); g.linearRampToValueAtTime(1, now + 1);
       const p = this.el.play();

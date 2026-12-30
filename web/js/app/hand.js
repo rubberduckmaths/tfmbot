@@ -7,6 +7,8 @@ import { D } from '../protocol.js';
 import { BONUS_NAME, LORE, TILE_NAME } from './content.js';
 import { PCOL, REPLAY, resName, spaceName } from './shared.js';
 import { reqWords } from './tut_advice.js';
+import { reqMetX } from './xview.js';
+const PLAYED_CAP = 128;   // state.h TFM_PLAYED_CAP
 
 export class AppHand {
   // The hand: a tidy row of card headers peeking up from the bottom edge
@@ -19,7 +21,7 @@ export class AppHand {
     const act = this.myTurn() && (v.pending.kind === D.ACTION || v.pending.kind === D.PRELUDE_PLAY);
     const ent = act ? this.entries() : new Map();
     // off your turn (TFMBot's turn, or both your actions used) every card is greyed, but the hand keeps the order it
-    // has on your turn -- playable first -- so it doesn't reshuffle between turns (owner). There's no move list of yours
+    // has on your turn -- playable first -- so it doesn't reshuffle between turns. There's no move list of yours
     // then: playability is estimated from the current state (likelyPlayable); your own turn's legal moves decide again
     const est = !act && REPLAY == null && v.stage === 2;
     // while choosing which revealed cards to keep (Business Contacts...), the engine's
@@ -94,7 +96,7 @@ export class AppHand {
     $('#handbar').classList.toggle('scrolls', scrolling);
     // a hand that fits between the side columns (with room for a hovered card's lift): the columns run down to the
     // bottom of the screen beside it (app.css body.handnarrow) -- 3 cards left the log and the milestones ~200 px
-    // short of the bottom at 1440p (owner)
+    // short of the bottom at 1440p
     const pr = $('#players')?.getBoundingClientRect(), ar = $('#actions')?.getBoundingClientRect(), pad = 0.25 * cw + 16;
     document.body.classList.toggle('handnarrow', !scrolling && n > 0 && !!pr && !!ar && pr.width > 0 && ar.width > 0
       && innerWidth / 2 - total / 2 - pad > pr.right && innerWidth / 2 + total / 2 + pad < ar.left);
@@ -108,7 +110,7 @@ export class AppHand {
     el.addEventListener('pointerdown', (e) => {
       if (e.button > 0) return;
       // the play zone begins once the card has left the hand AND risen 100 px from where it was grabbed (it was a fixed line at
-      // 66 % of the screen: ~170-280 px of travel; owner 10-16 "it stops just a little short"); never below 40 % of the height
+      // 66 % of the screen: ~170-280 px of travel); never below 40 % of the height
       const hb = $('#handbar')?.getBoundingClientRect();
       const zy = Math.max(innerHeight * 0.4, Math.min((hb && hb.height ? hb.top : innerHeight * 0.66) - 12, e.clientY - 100));
       // (the phone strip: a touch decides in its first 10 px whether it lifts the card or pans the strip -- stripPanMove)
@@ -184,7 +186,7 @@ export class AppHand {
     el.addEventListener('lostpointercapture', (e) => { if (st?.ghost && !el.isConnected) end(Object.assign({}, { pointerId: e.pointerId, type: 'pointercancel', clientY: innerHeight })); });
   }
 
-  // [owner 10-16] the phone strip is panned here, not by the browser (app.css #hand.strip touch-action none): its own sideways
+  // the phone strip is panned here, not by the browser (app.css #hand.strip touch-action none): its own sideways
   // scroll took upward flicks that drifted sideways and cancelled the card's lift. A card gesture decides in its first 10 px
   // (bindCardDrag); a touch on the strip's gaps pans at once (bindStripPan); released with speed, the strip glides on
   stripPanMove(st, e) {
@@ -310,7 +312,10 @@ export class AppHand {
     if ('tag' in q) { const i = TAGS.indexOf(q.tag); return i >= 0 ? me.tags[i] >= (q.count || 1) : null; }
     if ('production' in q) { const i = ['megacredits', 'steel', 'titanium', 'plants', 'energy', 'heat'].indexOf(q.production); return i >= 0 ? me.prod[i] >= 1 : null; }
     if ('greeneries' in q) return me.greens >= q.count;
-    return null;
+    // (Colonies: your colonies on the colony tiles; the floaters on your cards)
+    if ('colonies' in q) return v.col?.tiles ? cmp(v.col.tiles.reduce((n, tl) => n + (tl.owners || []).filter((o) => o === v.human).length, 0), q.colonies) : null;
+    if ('floaters' in q) return Object.entries(me.cres || {}).reduce((n, [id, k]) => n + (this.db.get(+id)?.res === 10 ? k : 0), 0) >= q.floaters;
+    return reqMetX(q, v, this.db) ?? null;      // Venus Next / Turmoil kinds (xview.js)
   }
 
   // why a card can't be played now, in words: its requirements, a production of yours it would take below the floor,
@@ -321,6 +326,7 @@ export class AppHand {
   // against M€ + steel / titanium where they pay + Helion's heat
   likelyPlayable(card, disc = 0) {
     const v = this.view, me = v.players[v.human], floor = (res) => (res === 0 ? -5 : 0);
+    if (this.tableauFull(card)) return false;
     if ((card.req || []).some((q) => this.reqMet(q) === false)) return false;
     if ((card.ip || []).some(([res, amt]) => amt < 0 && me.prod[res] + amt < floor(res))) return false;
     if ((card.atk || []).some(([res, n]) => !v.players.some((p) => p.prod[res] - n >= floor(res)))) return false;
@@ -330,9 +336,13 @@ export class AppHand {
     return spend >= Math.max(0, (card.cost || 0) - (disc || 0));
   }
 
+  // [F220] the engine holds PLAYED_CAP cards in play per player (state.h TFM_PLAYED_CAP; the corporation counts) and lists no further play but events
+  tableauFull(card) { return card.type !== 3 && (this.view.players[this.view.human].played || []).length >= PLAYED_CAP; }
   whyNot(card, bare, disc = 0) {
     const v = this.view, me = v.players[v.human];
     const r = [];
+    // [F220] a full tableau: the one reason that counts, whatever else is met (events still go: they have their own pile)
+    if (this.tableauFull(card)) { const s = t('why.full', { n: PLAYED_CAP }); return bare ? s : t('why.prefix', { list: s }); }
     for (const q of card.req || []) {
       if (this.reqMet(q) !== false) continue;
       const mx = q.max, op = mx ? '≤' : '≥';

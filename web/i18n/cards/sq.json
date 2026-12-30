@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Konferenca e Olimpit",
-  "desc": "Kur luan një simbol shkence, përfshirë këtë, ose shto një burim shkencor në këtë kartë, ose hiq një burim shkencor nga kjo kartë për të tërhequr një kartë."
+  "effects": [
+   "Kur luan një simbol shkence, përfshirë këtë, ose shto një burim shkencor në këtë kartë, ose hiq një burim shkencor nga kjo kartë për të tërhequr një kartë."
+  ]
  },
  "Physics Complex": {
   "name": "Kompleks fizike",
@@ -335,8 +337,7 @@
   "desc": "Rrit prodhimin tënd të M€ me 1 hap për çdo simbol hapësire që kanë KUNDËRSHTARËT e tu."
  },
  "Trans-Neptune Probe": {
-  "name": "Sondë përtej Neptunit",
-  "desc": "Një sondë e hapësirës së thellë: vlen 1 PF."
+  "name": "Sondë përtej Neptunit"
  },
  "Tropical Resort": {
   "name": "Resort tropikal",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Zogj",
-  "desc": "Ul prodhimin e bimëve të çdo lojtari me 2 hapa. 1 PF për çdo kafshë në këtë kartë.",
+  "desc": "Ul prodhimin e bimëve të çdo lojtari me 2 hapa.",
   "actions": [
    "Shto një kafshë në këtë kartë."
   ],

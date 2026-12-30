@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Konferensi Olympus",
-  "desc": "Saat Anda memainkan tag sains, termasuk yang ini, tambahkan sumber daya sains ke kartu ini, atau singkirkan sumber daya sains dari kartu ini untuk mengambil kartu."
+  "effects": [
+   "Saat Anda memainkan tag sains, termasuk yang ini, tambahkan sumber daya sains ke kartu ini, atau singkirkan sumber daya sains dari kartu ini untuk mengambil kartu."
+  ]
  },
  "Physics Complex": {
   "name": "Kompleks Fisika",
@@ -335,8 +337,7 @@
   "desc": "Naikkan produksi M€ Anda 1 tingkat untuk setiap tag antariksa yang dimiliki LAWAN Anda."
  },
  "Trans-Neptune Probe": {
-  "name": "Wahana Trans-Neptunus",
-  "desc": "Wahana antariksa jauh: bernilai 1 PK."
+  "name": "Wahana Trans-Neptunus"
  },
  "Tropical Resort": {
   "name": "Resor Tropis",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Burung",
-  "desc": "Turunkan produksi tanaman pemain mana pun 2 tingkat. 1 PK per hewan di kartu ini.",
+  "desc": "Turunkan produksi tanaman pemain mana pun 2 tingkat.",
   "actions": [
    "Tambahkan satu hewan ke kartu ini."
   ],

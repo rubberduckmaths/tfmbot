@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Conferencia do Olimpo",
-  "desc": "Cando xogas unha etiqueta de ciencia, incluída esta, engade un recurso de ciencia a esta carta ou retira un recurso de ciencia desta carta para roubar unha carta."
+  "effects": [
+   "Cando xogas unha etiqueta de ciencia, incluída esta, engade un recurso de ciencia a esta carta ou retira un recurso de ciencia desta carta para roubar unha carta."
+  ]
  },
  "Physics Complex": {
   "name": "Complexo de física",
@@ -335,8 +337,7 @@
   "desc": "Aumenta a túa produción de M€ 1 paso por cada etiqueta de espazo que teñan os teus RIVAIS."
  },
  "Trans-Neptune Probe": {
-  "name": "Sonda transneptuniana",
-  "desc": "Unha sonda de espazo profundo: vale 1 PV."
+  "name": "Sonda transneptuniana"
  },
  "Tropical Resort": {
   "name": "Complexo tropical",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Aves",
-  "desc": "Reduce calquera produción de plantas 2 pasos. 1 PV por cada animal nesta carta.",
+  "desc": "Reduce calquera produción de plantas 2 pasos.",
   "actions": [
    "Engade un animal a esta carta."
   ],

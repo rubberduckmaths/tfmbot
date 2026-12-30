@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olimpo konferencija",
-  "desc": "Kai žaidi mokslo žymą, įskaitant šią, arba pridėk mokslo išteklių ant šios kortos, arba pašalink mokslo išteklių nuo šios kortos ir ištrauk kortą."
+  "effects": [
+   "Kai žaidi mokslo žymą, įskaitant šią, arba pridėk mokslo išteklių ant šios kortos, arba pašalink mokslo išteklių nuo šios kortos ir ištrauk kortą."
+  ]
  },
  "Physics Complex": {
   "name": "Fizikos kompleksas",
@@ -335,8 +337,7 @@
   "desc": "Padidink savo M€ gamybą 1 žingsniu už kiekvieną VARŽOVŲ kosmoso žymą."
  },
  "Trans-Neptune Probe": {
-  "name": "Zondas už Neptūno",
-  "desc": "Tolimojo kosmoso zondas: vertas 1 PT."
+  "name": "Zondas už Neptūno"
  },
  "Tropical Resort": {
   "name": "Tropinis kurortas",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Paukščiai",
-  "desc": "Sumažink bet kurio žaidėjo augalų gamybą 2 žingsniais. 1 PT už kiekvieną gyvūną ant šios kortos.",
+  "desc": "Sumažink bet kurio žaidėjo augalų gamybą 2 žingsniais.",
   "actions": [
    "Pridėk gyvūną ant šios kortos."
   ],

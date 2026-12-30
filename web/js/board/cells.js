@@ -156,6 +156,66 @@ export class BoardCells {
     }
   }
 
+  // ---------------------------------------------------------------- [Venus Next] the four cities off Mars
+  // Luna Metropolis, Dawn City, Stratopolis, Maxwell Base: not map spaces (the player never picks their hex) -- display
+  // only, in space round the planet like Ganymede and Phobos and arranged as on the 2D map : one beside each
+  // of those two, one off each lower corner. cities: the owner per city (-1 none), or null without Venus
+  setVenus(cities, names) {
+    const key = cities ? cities.join(',') + '|' + names.join('|') : '';
+    if (key === this.venKey) return;
+    this.venKey = key; this.ven = cities ? { cities, names } : null;
+    this.buildVenus();
+  }
+  buildVenus() {
+    if (this.venGroup) { this.scene.remove(this.venGroup); disposeTree(this.venGroup); this.venGroup = null; }
+    const V = this.ven, col = (this.cells || []).find((q) => q && q.colony);
+    if (!V || !col || !this.home) return;
+    const g = this.venGroup = new THREE.Group(); this.scene.add(g);
+    const W = col.proj(0, HEX_R, 0).distanceTo(col.proj(0, -HEX_R, 0)) / 2, s0 = W / HEX_R, D = col.center.length();
+    const hf = this.home.clone().normalize(), hr = new THREE.Vector3(1, 0, 0), hu = hf.clone().cross(hr).normalize();
+    // (Ganymede / Phobos sit at hr -+0.78, hu 0.74: board3d.js setMap)
+    const AT = [[-1, 1.06, 0.36], [1, 1.06, 0.36], [-1, 0.86, -0.7], [1, 0.86, -0.7]];
+    const frame = (owner) => canvasTex(256, 296, (x, w, h) => {
+      const pc = owner >= 0 ? '#' + (this.playerColors[owner] ?? 0xffffff).toString(16).padStart(6, '0') : null;
+      hexPath(x, w, h, 6); x.fillStyle = pc ? 'rgba(20,24,34,0.10)' : 'rgba(150,105,30,0.16)'; x.fill();
+      x.lineWidth = pc ? 14 : 7; x.strokeStyle = pc || 'rgba(255,214,130,0.95)'; if (!pc) x.setLineDash([22, 14]); x.stroke();
+    });
+    const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.95, metalness: 0.02, ...extra });
+    V.cities.forEach((owner, i) => {
+      const [side, sx, sy] = AT[i];
+      const center = hf.clone().multiplyScalar(0.3).addScaledVector(hr, side * sx).addScaledVector(hu, sy).normalize().multiplyScalar(D);
+      const up = hf.clone().addScaledVector(hr, side * 0.15).normalize();
+      const east = new THREE.Vector3(0, 1, 0).cross(up).normalize(), north = up.clone().cross(east);
+      const cell = { center, up, east, north, colony: true, proj: (dx, dy, lift = 0) => center.clone().addScaledVector(east, dx * s0).addScaledVector(north, -dy * s0).addScaledVector(up, lift) };
+      const cap = new THREE.Mesh(this.capGeo(cell, 0.004, 0.985, 1), new THREE.MeshBasicMaterial({ map: frame(owner), transparent: true, depthWrite: false }));
+      cap.renderOrder = 2; g.add(cap);
+      // the body, just behind its hex window on the home view's line of sight (as the moons' are)
+      const at = center.clone().addScaledVector(center.clone().sub(this.home).normalize(), W * 0.8), body = new THREE.Group();
+      body.position.copy(at); body.lookAt(this.home);
+      const lit = owner >= 0 ? this.playerColors[owner] ?? 0xffffff : 0x000000;
+      const dome = (r, x, y, z) => { const d = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), std(0xdfe6ee, { emissive: lit, emissiveIntensity: owner >= 0 ? 0.9 : 0 })); d.position.set(x, y, z); d.rotation.x = Math.PI / 2; return d; };
+      if (i === 0) {            // Luna Metropolis: the Moon, a city on its face once built
+        body.add(new THREE.Mesh(new THREE.SphereGeometry(W * 0.6, 48, 32), std(0x9c9a96)));
+        if (owner >= 0) for (const [x, y] of [[0, 0], [0.16, 0.08], [-0.14, 0.1], [0.05, -0.16]]) body.add(dome(W * 0.09, x * W, y * W, W * 0.57));
+      } else if (i === 1) {     // Dawn City: a ring station
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(W * 0.44, W * 0.075, 14, 48), std(0xb9c0c8, { metalness: 0.5, roughness: 0.5, emissive: lit, emissiveIntensity: owner >= 0 ? 0.35 : 0 }));
+        ring.rotation.x = 1.0; body.add(ring);
+        body.add(new THREE.Mesh(new THREE.SphereGeometry(W * 0.13, 20, 14), std(0xd8dde4, { metalness: 0.4, roughness: 0.5 })));
+        for (const a of [0, Math.PI / 2]) { const sp = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.018, W * 0.018, W * 0.86, 8), std(0x9aa3ad, { metalness: 0.5 })); sp.rotation.set(1.0 + Math.PI / 2, 0, a); body.add(sp); }
+      } else {                  // Stratopolis (in the cloud tops) / Maxwell Base (on the ground): a patch of Venus under each
+        body.add(new THREE.Mesh(new THREE.SphereGeometry(W * 0.6, 48, 32), std(i === 2 ? 0xe2b65a : 0xb9772c)));
+        if (i === 2) { const disc = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.2, W * 0.14, W * 0.05, 24), std(0xd8dde4, { metalness: 0.3, emissive: lit, emissiveIntensity: owner >= 0 ? 0.6 : 0 })); disc.position.set(0, 0.05 * W, W * 0.72); disc.rotation.x = Math.PI / 2; body.add(disc); if (owner >= 0) body.add(dome(W * 0.1, 0, 0.05 * W, W * 0.745)); }
+        else if (owner >= 0) for (const [x, y] of [[0, 0], [0.17, -0.06], [-0.15, -0.04]]) body.add(dome(W * 0.1, x * W, y * W, W * 0.57));
+      }
+      g.add(body);
+      const lbl = this.label(V.names[i] || '');
+      lbl.position.copy(cell.proj(0, 1.02, 0.1));
+      if (lbl.material) { lbl.material.depthTest = false; lbl.material.depthWrite = false; }
+      lbl.renderOrder = 20; g.add(lbl);
+    });
+    this.shadowDirty = true;
+  }
+
   // the language changed: hex names and moon-cell labels in the new language
   relabel() {
     for (const cell of this.cells || []) {

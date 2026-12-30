@@ -2,6 +2,7 @@
 // against TFMBot until the game ends. Usage: node tools/e2e.mjs [sims] [maxMinutes]
 import { chromium } from 'playwright-core';
 import zlib from 'zlib';
+import { execSync } from 'child_process';
 import { redact, vhash, decodeViews } from '../web/js/replay/replay_codec.js';
 const sims = process.argv[2] || 64, maxMin = +(process.argv[3] || 30);
 // REPLAY_CHECK=1: every view the game showed is captured; at game over the uploaded replay
@@ -12,6 +13,11 @@ const REPLAY_CHECK = !!process.env.REPLAY_CHECK;
 // WANT="Business Contacts,Invention Contest": draft / buy / play these whenever offered (look-and-keep choices)
 const RELOAD_GEN = +(process.env.RELOAD_GEN || 0), WANT = (process.env.WANT || '').split(',').filter(Boolean);
 let reloaded = false, shownBefore = [];
+// SWAP_CMD='...': at generation RELOAD_GEN, with a move of yours that can be undone, this command replaces the server by another build (the main site
+// becoming /experimental's). SWAP=reload (default): the page is loaded again; SWAP=409: nothing is done, the next request is refused and the page has to
+// save and load itself. Then: the same position, Undo still there, pressed once: the position before your move; the game is played on to its end
+const SWAP_CMD = process.env.SWAP_CMD || ''; let swapped = null;
+const pos = (v) => JSON.stringify({ gen: v.gen, phase: v.phase, temp: v.temp, oxy: v.oxy, oceans: v.oceans, tiles: v.tiles, order: v.order, pl: v.players.map((p) => [p.res, p.prod, p.tr, p.hand, p.played, p.events, p.cres, p.vp?.total]), pend: [v.pending.kind, v.pending.player] });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const VP = process.env.VIEWPORT ? process.env.VIEWPORT.split('x').map(Number) : [1440, 900];
 const page = await browser.newPage({ viewport: { width: VP[0], height: VP[1] }, ...(process.env.MOBILE ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
@@ -38,12 +44,24 @@ if (REPLAY_CHECK) await page.addInitScript(() => {
 page.setDefaultTimeout(300000); page.setDefaultNavigationTimeout(300000);   // SwiftShader: load + shader prewarm can pass 30 s
 const errs = [];
 page.on('pageerror', (e) => errs.push('PAGEERROR ' + e.message));
+// (which request failed, when, and in what game: "503" alone says nothing)
+page.context().on('response', async (r) => { if (r.status() < 400) return; const pg = r.frame()?.page?.() || page; const g = await pg.evaluate(() => { const v = window.app?.view; return v ? `gen ${v.gen} move ${v.moves} pending ${v.pending?.kind}, ${v.players.length} players${v.col ? ' colonies' : ''}${v.ven ? ' venus' : ''}${v.tur ? ' turmoil' : ''}${v.players.every((p) => !(p.preludes || []).length) ? ' no preludes' : ''}` : 'no game yet'; }).catch(() => '?');
+  console.log(`HTTP ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname} | page ${new URL(pg.url()).search || '/'} | ${g}`); });
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.type() + ' ' + m.text()); });
 // LANG_UI=de etc.: play through the UI in that language (?lang=); BOARD=2d: the flat map (?board=2d), its hexes clicked with the mouse
-const URL0 = `${process.env.URL || 'http://127.0.0.1:8080/'}?fast&new&sims=${sims}&map=${process.env.MAP || 0}${process.env.LANG_UI ? '&lang=' + process.env.LANG_UI : ''}${process.env.BOARD ? '&board=' + process.env.BOARD : ''}`;
+const URL0 = `${process.env.URL || 'http://127.0.0.1:8080/'}?fast&new&sims=${sims}&map=${process.env.MAP || 0}${process.env.LANG_UI ? '&lang=' + process.env.LANG_UI : ''}${process.env.BOARD ? '&board=' + process.env.BOARD : ''}${process.env.PLAYERS ? '&players=' + process.env.PLAYERS : ''}`;   // (PLAYERS: /experimental's 3-5 player tables)
+// (MODES='{"colonies":true}': the page's own remembered choice. Under /experimental its storage carries the prefix 'exp.' (index.html), set by the page's
+// script AFTER this one: without the prefix the choice was never seen, and 12-24's "expansion" games were base games. Hence also the check below)
+const ASK = process.env.MODES ? JSON.parse(process.env.MODES) : {}, PFX = /^\/experimental(\/|$)/.test(new URL(URL0).pathname) ? 'exp.' : '';
+if (process.env.MODES) await page.addInitScript(([k, m]) => { try { localStorage.setItem(k, m); } catch {} }, [PFX + 'modes', process.env.MODES]);
+// what is really being played, read from the running game itself; anything but what was asked for = stop
+const modesOf = () => page.evaluate(() => { const v = window.app.view; return { players: v.players.length, colonies: !!v.col, venus: !!v.ven, turmoil: !!v.tur, nopre: v.players.every((p) => !(p.preludes || []).length), beginner: v.players.every((p) => p.corp === 0) }; });
+async function checkModes() { const m = await modesOf(), bad = [['colonies'], ['venus'], ['turmoil'], ['nopre'], ['beginner']].map(([k]) => k).filter((k) => !!ASK[k] !== m[k]); if (process.env.PLAYERS && m.players !== +process.env.PLAYERS) bad.push('players');
+  console.log('PLAYING', JSON.stringify(m), bad.length ? 'NOT WHAT WAS ASKED FOR: ' + bad.join(', ') : '= as asked'); if (bad.length) { console.log('MODES FAIL'); process.exit(3); } }
 await page.goto(URL0);
 const t0 = Date.now();
 const covers = {};
+let checked = false;
 let acts = 0, hexClicks = 0, hexApi = 0, undos = 0, stuck = 0, lastSig = '';
 const stats = {};
 while (Date.now() - t0 < maxMin * 60e3) {
@@ -52,9 +70,11 @@ while (Date.now() - t0 < maxMin * 60e3) {
     const a = window.app; if (!a || !a.view) return null;
     const v = a.view;
     return { k: v.pending.kind, p: v.pending.player, human: v.human, gen: v.gen, confirm: a.awaitingConfirm, presenting: a.presenting, q: a.queue.length, flow: !!a.flow, modal: !document.querySelector('#modal').classList.contains('hidden'), hl: [...a.board.highlighted], canUndo: a.canUndo, moves: v.moves, vp: v.players.map((p) => p.vp.total) };
-  });
+  }).catch(() => null);   // (null: the page is loading itself again)
   if (!st) continue;
+  if (!checked && st.k === 7) { checked = true; await checkModes(); }
   if (st.k === 9) {
+    await checkModes();
     console.log('GAME OVER gen', st.gen, 'vp', st.vp, 'human', st.human);
     // the game-over screen: the game's seed and its two links (chrome.js seedEnd)
     const se = await page.waitForFunction(() => document.querySelectorAll('#modal:not(.hidden) .seedend a[href*="seed="]').length === 2, null, { timeout: 30000 }).then(() => true, () => false);
@@ -65,6 +85,18 @@ while (Date.now() - t0 < maxMin * 60e3) {
   if (st.presenting || st.q) continue;
   // a public reveal tray (Experimental Forest...) holds the player's next decision until dismissed
   if (await page.evaluate(() => { const b = document.querySelector('#flyer .rvtray.sticky .rvdismiss'); if (b && !b.closest('.rvtray').dataset.out) { b.click(); return true; } return false; })) continue;
+  if (SWAP_CMD && !swapped && st.gen >= RELOAD_GEN && st.p === st.human && st.canUndo && !st.confirm && !st.modal && !st.flow) {
+    swapped = { before: pos(await page.evaluate(() => window.app.view)), build: await page.evaluate(() => document.querySelector('script[type=module][src]')?.src || '') }; reloaded = true;
+    if (REPLAY_CHECK) shownBefore = await page.evaluate(() => window.__shown);
+    console.log('SWAP at gen', st.gen, 'moves', st.moves, execSync(SWAP_CMD).toString().trim().slice(-200));
+    if (process.env.SWAP === '409') { const nav = page.waitForNavigation({ timeout: 120000 }).then(() => true, () => false); await page.evaluate(() => window.app.askHint ? window.app.askHint() : document.querySelector('#btn-hint')?.click()); console.log('SWAP the page loaded itself again:', await nav); }
+    else await page.goto(URL0.replace('&new', ''));
+    await page.waitForFunction(() => window.app && window.app.view && !window.app.presenting, null, { timeout: 240000 }); await page.waitForTimeout(3000);
+    const now = await page.evaluate(() => ({ v: window.app.view, undo: window.app.canUndo, build: document.querySelector('script[type=module][src]')?.src || '' })), same = pos(now.v) === swapped.before;
+    console.log('SWAP same position', same, '| undo there', now.undo, '| another build', now.build !== swapped.build); if (!same || !now.undo) { process.exitCode = 1; if (!same) console.log('  was', swapped.before.slice(0, 600), '\n  now', pos(now.v).slice(0, 600)); }
+    if (now.undo) { await page.evaluate(() => document.querySelector('#btn-undo')?.click()); await page.waitForTimeout(3000); const u = pos(await page.evaluate(() => window.app.view)); console.log('SWAP undo pressed: another position', u !== swapped.before, '| still your move', await page.evaluate(() => window.app.view.pending.player === window.app.view.human)); if (u === swapped.before) process.exitCode = 1; undos++; }
+    continue;
+  }
   if (RELOAD_GEN && !reloaded && st.gen >= RELOAD_GEN && st.p === st.human && !st.confirm && !st.modal && !st.flow) {
     reloaded = true;
     if (REPLAY_CHECK) shownBefore = await page.evaluate(() => window.__shown);
@@ -106,11 +138,10 @@ while (Date.now() - t0 < maxMin * 60e3) {
       const rows = [...m.querySelectorAll('.cards')];
       const v = window.app.view;
       if (v.pending.kind === 1) {
-        rows[0].children[Math.floor(Math.random() * rows[0].children.length)].click();
-        const pr = [...rows[1].children]; pr.sort(() => Math.random() - 0.5); pr[0].click(); pr[1].click();
-        const r3 = [...document.querySelector('#modal').querySelectorAll('.cards')][2];
-        [...r3.children].slice(0, 2).forEach((c) => c.click());
-        wanted([...document.querySelector('#modal').querySelectorAll('.cards')][2]).forEach((c) => c.click());
+        // (the set-up dialog's own rows: s-corp / s-pre / s-proj. No preludes in the game = no such row; the dialog is drawn again at every click)
+        const row = (k) => document.querySelector(`#modal .cards.${k}`) || [...document.querySelectorAll(`#modal .${k}`)].map((x) => (x.classList.contains('cards') ? x : x.querySelector('.cards'))).find(Boolean), one = (r) => r && r.children[Math.floor(Math.random() * r.children.length)]?.click();
+        one(row('s-corp')); if (row('s-pre')) { const n = row('s-pre').children.length, a = Math.floor(Math.random() * n); row('s-pre').children[a].click(); row('s-pre').children[(a + 1) % n].click(); }
+        for (const k of [0, 1]) row('s-proj')?.children[k]?.click(); wanted(row('s-proj')).forEach((c) => c.click());
       } else if (v.pending.kind === 10) {
         [...rows[0].children].slice(0, v.pending.keep).forEach((c) => c.click());
       } else if (rows.length && rows[0].children.length) {
@@ -173,6 +204,11 @@ async function replayCheck() {
   console.log(`  human look-and-keep choices: ${keeps}; research buys: ${views.filter((v, i) => i && views[i - 1].pending.kind === 6 && views[i - 1].pending.player === views[i - 1].human).length}; reloaded: ${reloaded}`);
   if (reloaded && !!process.env.RELOAD_CLEAR !== !!r.partial) { console.log('REPLAY CHECK FAIL: partial flag', r.partial); process.exitCode = 1; }
   console.log(bad < 0 ? 'REPLAY CHECK OK: every recorded view equals the view the game showed' : `REPLAY CHECK FAIL at step ${bad} (got ${got.length}, expected ${exp.length})`);
+  if (bad >= 0) {                                      // (which fields differ there: the replay's step against the view shown)
+    const flat = (x, k = '', o = {}) => { if (x && typeof x === 'object') for (const q in x) flat(x[q], k ? k + '.' + q : q, o); else o[k] = x; return o; };
+    const G = views.map((v) => redact(mask(JSON.parse(JSON.stringify(v))))).filter((v, i, a) => !i || vhash(v) !== vhash(a[i - 1])), X = shown.filter((x) => x.view).map((x) => redact(x.view)), d = (a, b) => { const p = flat(a), q = flat(b); return [...new Set([...Object.keys(p), ...Object.keys(q)])].filter((k) => p[k] !== q[k]).slice(0, 8).map((k) => `${k}: ${p[k]} | ${q[k]}`); };
+    const j = X.findIndex((x) => vhash(x) === exp[bad]); console.log('  replay step v shown:', JSON.stringify(d(G[bad], X[j]))); console.log('  shown v the one before it:', JSON.stringify(d(X[j], X[j - 1]))); console.log('  last act', JSON.stringify(X[j]?.last).slice(0, 200), 'undone', !!shown[j]?.undone);
+  }
   if (bad >= 0) process.exitCode = 1;
   console.log('REPLAY_ID=' + id);
 }

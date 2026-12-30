@@ -11,7 +11,7 @@ export const HEX_R = 1 / Math.sqrt(3);         // pointy-top hex circumradius, c
 export const TILE = { OCEAN: 0, GREENERY: 1, CITY: 2, CAPITAL: 3, COMMERCIAL: 4, LAVA: 7, MOHOLE: 10, PRESERVE: 11, NUCLEAR: 12, RESTRICTED: 13, INDUSTRIAL: 14, ECO: 15, MINING_RIGHTS: 16, MINING_AREA: 17 };
 export const SPECIAL_ICON = { 4: 'commerical_district', 7: 'lava_flows', 10: 'mohole_area', 11: 'natural_preserve', 12: 'nuclear_zone', 13: 'restricted_area', 14: 'industrial_center', 15: 'ecological_zone', 16: 'mining_area', 17: 'mining_area' };
 // (9 = Turmoil delegate: not shown, Turmoil is not in the ruleset)
-export const BONUS_ICON = { 0: 'steel', 1: 'titanium', 2: 'plant', 3: 'card', 4: 'heat', 5: 'power', 11: '../tiles/ocean', 12: '../temperature', 14: '../temperature' };
+export const BONUS_ICON = { 0: 'steel', 1: 'titanium', 2: 'plant', 3: 'card', 4: 'heat', 5: 'power', 9: 'delegate', 11: '../tiles/ocean', 12: '../temperature', 14: '../temperature' };
 // paid space bonuses: M€ the player pays to place there (shown as a small M€ badge beside the icon)
 export const BONUS_COST = { 11: 6, 12: 3, 14: 4 };
 export function bonusIconUrl(ic) { return asset(`res/${ic}.png`); }

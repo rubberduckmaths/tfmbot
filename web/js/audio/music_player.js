@@ -11,10 +11,12 @@ export class MusicPlayer {
     this.running = false; this._cur = null; this._tf = 0; this._hist = []; this._skip = new Set(); this._t = null;
   }
   get current() { return this._cur; }
+  // the first piece to play: one that was playing on the page before this one, from where it was
+  goOn(name, at) { if (this.T[name] && at > 0) this._next = { name, at }; }
   start() {
     if (this.running) return;
     this.running = true;
-    this._whenShown(() => { if (this.running && !this._cur) this._play(this._pick(), 0.3); });
+    this._whenShown(() => { if (!this.running || this._cur) return; const n = this._next; this._next = null; if (n) this._play(n.name, 0.1, n.at); else this._play(this._pick(), 0.3); });
   }
   // silence within ~1 s (or `fade` s)
   stop(fade) {
@@ -42,7 +44,7 @@ export class MusicPlayer {
     const tf = this._tf, el = [];
     for (const [n, d] of Object.entries(this.T)) {
       if (this._skip.has(n)) continue;
-      const w = (d.w ?? 1) * (d.stage === 'green' ? (tf < 0.3 ? 0 : 0.3 + 3 * tf) : d.stage === 'barren' ? 0.3 + 3 * (1 - tf) : 1);   // ('any': its own w, no boost -- owner 10-11)
+      const w = (d.w ?? 1) * (d.stage === 'green' ? (tf < 0.3 ? 0 : 0.3 + 3 * tf) : d.stage === 'barren' ? 0.3 + 3 * (1 - tf) : 1);   // ('any': its own w, no boost
       if (w > 0) el.push([n, w]);
     }
     // the last pieces are not repeated: up to 4, but always leaving at least 2 to choose from (with 7 pieces, 5 are
@@ -56,10 +58,10 @@ export class MusicPlayer {
     let r = Math.random() * s; for (const o of opts) if ((r -= o[1]) <= 0) return o[0];
     return opts[0][0];
   }
-  _play(name, delay) {
+  _play(name, delay, at = 0) {
     if (!name) { this._cur = null; return; }
     this._cur = name;
     this._hist.push(name); if (this._hist.length > 4) this._hist.shift();
-    this.rec.play(name, this.T[name].rec, delay);
+    this.rec.play(name, this.T[name].rec, delay, at);
   }
 }

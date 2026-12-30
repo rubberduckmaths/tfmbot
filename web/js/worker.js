@@ -21,11 +21,12 @@
 //   - bot decisions are always committed.
 import createModule from '../wasm/tfmweb.mjs';
 import { D, AK, trigKey } from './protocol.js';
-import { migrateSave } from './save_migrate.js';
-import { ReplayRebuild } from './replay/replay_rebuild.js';
+import { migrateSave, migrateUndo } from './save_migrate.js';
+import { ReplayRebuild, dealGame } from './replay/replay_rebuild.js';
 
 let M, api;
 let undoStack = [];
+let prePlay = null;        // the position before your last move (the hint at a Viral Enhancers prompt asks about the play itself)
 let awaitingConfirm = false;
 let confirmWhat = '';             // 'preludes': the hold after your preludes (else your turn)
 let settings = { sims: 1024, apiBase: '../api/bot' };   // (the page sends js/sims.js SIMS_DEFAULT at init)
@@ -49,9 +50,13 @@ const mark = (snap) => { snap.seq = seq; return snap; };
 const MAPS = { 0: 'tharsis', 1: 'hellas', 2: 'elysium', 7: 'vastitas' };   // the maps the bot plays
 const mapOk = (m) => (m in MAPS ? +m : 0);
 // the client needs the cards + THIS map's spaces/milestones/awards before the first view of a game on it
+// (keyed by the map AND Venus Next: a Venus game's static has the sixth milestone / award, Hoverlord / Venuphile. By the map
+// alone, a Venus game begun on the map of the game before it kept that game's five-milestone static -- its replay recording
+// then started over at the first reload, where the static came fresh, and the viewer could not check its views)
 function sendStatic(map) {
-  if (map === staticMap) return;
-  staticMap = map;
+  const key = map + (api.venOn() ? 1000 : 0);
+  if (key === staticMap) return;
+  staticMap = key;
   post({ t: 'static', data: JSON.parse(api.stat(map)), map });
 }
 const curMap = () => JSON.parse(api.view()).map;
@@ -69,6 +74,17 @@ function wrap() {
   const c = (n, r, a) => M.cwrap(n, r, a);
   api = {
     newGame64: c('tw_new_game64', null, ['number', 'number', 'number', 'number']),   // (seed low word, high word, human first, map)
+    newGameN: c('tw_new_game_n', null, ['number', 'number', 'number', 'number', 'number']),   // (seed low, high, players, human's turn-order position, map)
+    setModes: c('tw_set_modes', null, ['number', 'number']),
+    setDeal: (() => { try { return M._tw_set_deal ? c('tw_set_deal', null, ['number']) : () => {}; } catch { return () => {}; } })(),   // [DEAL2] how a seed of 2^32 or more is dealt with expansions / without Preludes: 2 = the whole seed, 1 = as before
+    setBanPrecorps: (() => { try { return c('tw_set_ban_precorps', null, ['number']); } catch { return () => {}; } })(),   // no Prelude corporations dealt
+    setColonies: (() => { try { return c('tw_set_colonies', null, ['number']); } catch { return () => {}; } })(),
+    setVenus: (() => { try { return c('tw_set_venus', null, ['number']); } catch { return () => {}; } })(),
+    setTurmoil: (() => { try { return c('tw_set_turmoil', null, ['number']); } catch { return () => {}; } })(),   // [Turmoil] the next new game   // [Venus Next] the next new game   // [Colonies] the next new game
+    venOn: (() => { try { return c('tw_venus_on', 'number', []); } catch { return () => 0; } })(),   // (the game in the engine is a Venus Next game)
+    colOn: (() => { try { return c('tw_col_on', 'number', []); } catch { return () => 0; } })(),
+    // (a game with Venus or Turmoil on: the bot server plays it with the expansion netset -- server.mjs BOT_MODELS_VT)
+    vtOn: (() => { try { const a = c('tw_venus_on', 'number', []), b = c('tw_turmoil_on', 'number', []); return () => (a() || b() ? 1 : 0); } catch { return () => 0; } })(),   // (Beginner Corporation for all, no preludes) for the next new game
     view: c('tw_view_json', 'string', []),
     legal: c('tw_legal_json', 'string', []),
     stat: c('tw_static_json', 'string', ['number']),
@@ -126,7 +142,7 @@ const ansResearchHeat = (cards, heat) => withU16(cards, (p) => M.ccall('tw_answe
 
 // one of the human's answers (the 'answer' message; a replay's rebuild plays the recorded ones the same way) -> rc
 function applyAnswer(m) {
-  if (m.a === 'setup') return ansSetup(m.corp, m.pre[0], m.pre[1], m.buys);
+  if (m.a === 'setup') return ansSetup(m.corp, m.pre[0] ?? -1, m.pre[1] ?? -1, m.buys);   // (no preludes: -1, -1)
   if (m.a === 'space') return api.ansSpace(m.space);
   if (m.a === 'card') return api.ansCard(m.card);
   if (m.a === 'research') return m.heat != null ? ansResearchHeat(m.cards, m.heat) : ansResearch(m.cards);
@@ -156,11 +172,12 @@ function restore(bytes) {
 function b64bytes(s) { const bin = atob(s); const b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; }
 // the engine build (production bundles only): the server asks an outdated tab to reload
 const WASM_HASH = typeof __WASM_HASH__ !== 'undefined' ? __WASM_HASH__ : '';
-async function botCall(op) {
+// pre: the position before the play, in front of the pending one (op prehint: a Viral Enhancers prompt, server botd op 7)
+async function botCall(op, pre = null) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const r = await fetch(`${settings.apiBase}?op=${op}&sims=${settings.sims}`, {
-        method: 'POST', body: snapshot(), headers: { 'content-type': 'application/octet-stream', 'x-tw-layout': String(layout), ...(WASM_HASH ? { 'x-tw-wasm': WASM_HASH } : {}) },
+      const r = await fetch(`${settings.apiBase}?op=${op}&sims=${settings.sims}${api.colOn() ? '&col=1' : ''}${api.vtOn() || gameMeta.venus || gameMeta.turmoil ? '&vt=1' : ''}`, {
+        method: 'POST', body: pre ? new Blob([pre, snapshot()]) : snapshot(), headers: { 'content-type': 'application/octet-stream', 'x-tw-layout': String(layout), ...(WASM_HASH ? { 'x-tw-wasm': WASM_HASH } : {}) },
       });
       if (r.status === 409) {
         // a new build was deployed: save the game and let the page reload
@@ -184,7 +201,11 @@ let rpb = null;            // the replay's game rebuilt (ReplayRebuild), in this
 // the engine as replay_rebuild.js drives it
 const rpEngine = {
   // (the rebuild's engine only: games recorded before S187 keep the bot's own-production moves -- tw_api tw_rp_compat)
-  newGame(seed, first, map, mode = 1) { try { M.ccall('tw_rp_compat', null, ['number'], [mode]); } catch {} const s = BigInt(seed); api.newGame64(Number(s & 0xffffffffn), Number(s >> 32n), first, map); },
+  // (opts: the game's options -- replay_rebuild.js dealGame; each call guarded: an engine without it deals the default)
+  newGame(seed, first, map, mode = 1, opts) {
+    try { M.ccall('tw_rp_compat', null, ['number'], [mode]); } catch {}
+    dealGame({ setModes: (b, n) => api.setModes(b, n), setDeal: (x) => api.setDeal(x), setBanPrecorps: (x) => api.setBanPrecorps(x), setColonies: (x) => api.setColonies(x), setVenus: (x) => api.setVenus(x), setTurmoil: (x) => api.setTurmoil(x), newGameN: (...a) => api.newGameN(...a), newGame64: (...a) => api.newGame64(...a) }, seed, first, map, opts);
+  },
   mode: (m) => { try { M.ccall('tw_rp_compat', null, ['number'], [m]); M.ccall('tw_refresh_legal', null, [], []); } catch {} },   // (the rules switch inside a resumed game; the pending list made again under them: S259 adds a move)
   view: () => JSON.parse(api.view()),
   legal: () => JSON.parse(api.legal()),
@@ -220,7 +241,7 @@ function state(extra = {}) {
   const humanTurn = pl === view.human && k !== D.OVER && k !== D.NONE;
   return {
     t: 'view', view, seq: seq++, gid: gameMeta.started ? `${gameMeta.seed}:${gameMeta.started}` : 'legacy',
-    game: { seed: gameMeta.seed64 ?? (gameMeta.seed != null ? String(gameMeta.seed) : null), map: gameMeta.mapId, first: gameMeta.humanFirst, sims: gameMeta.sims ?? null, ...(gameMeta.started ? { started: gameMeta.started } : {}), ...(gameMeta.chosen ? { chosen: 1 } : {}) },   // (started: replays pick their rules by it -- replay_rebuild.js rebuildMode)   // (the menu's reproducible ?seed= link)
+    game: { seed: gameMeta.seed64 ?? (gameMeta.seed != null ? String(gameMeta.seed) : null), map: gameMeta.mapId, first: gameMeta.humanFirst, ...(gameMeta.players > 2 ? { players: gameMeta.players, pos: gameMeta.pos } : {}), ...(gameMeta.beginner ? { beginner: 1 } : {}), ...(gameMeta.noPreludes ? { nopre: 1 } : {}), ...(gameMeta.colonies ? { colonies: 1 } : {}), ...(gameMeta.venus ? { venus: 1 } : {}), ...(gameMeta.nowgt ? { nowgt: 1 } : {}), ...(gameMeta.turmoil ? { turmoil: 1 } : {}), ...(gameMeta.noprecorp ? { noprecorp: 1 } : {}), ...(gameMeta.deal2 ? { deal2: 1 } : {}), sims: gameMeta.sims ?? null, ...(gameMeta.started ? { started: gameMeta.started } : {}), ...(gameMeta.chosen ? { chosen: 1 } : {}) },   // (started: replays pick their rules by it -- replay_rebuild.js rebuildMode)   // (the menu's reproducible ?seed= link)
     legal: humanTurn && (k === D.ACTION || k === D.FG || k === D.PRELUDE_PLAY) ? JSON.parse(api.legal()) : null,
     // [S175] Hired Raiders in your hand at your action: who can be stolen from and why not (the engine's reasons)
     hr: humanTurn && k === D.ACTION ? JSON.parse(api.hrTargets(-1)) : null,
@@ -387,24 +408,30 @@ self.onmessage = async (e) => {
       let mig = null;
       try { mig = m.restore ? migrateSave(new Uint8Array(m.restore.bytes), m.restore.meta || {}, api.inner()) : null; } catch (e) { console.warn('save migration', e); }
       const sameInner = (mig?.meta?.inner >>> 0) === (api.inner() >>> 0);
-      // (the tail appends so far: S188h's knowledge, 448 bytes; the new AI's records, 632 bytes -- a window of 2 kB)
+      // (the tail appends so far: S188h's knowledge, 448 bytes; the new AI's records, 848 bytes -- a window of 2 kB)
       const resumes = !!(mig && sameInner && mig.bytes.byteLength <= api.sessSize() && mig.bytes.byteLength > api.sessSize() - 2048);
       if (resumes) {
+        // the saved undo history of an older layout goes the same way (the main site's players, whose build this became): each
+        // entry restored once, its pending moves made again by this build, before the game itself
+        const inner0 = m.restore.meta?.inner >>> 0, moved = inner0 !== (api.inner() >>> 0);
+        const movedUndo = [];
+        if (moved) try { for (const b of migrateUndo(m.restore.undo, m.restore.meta || {}, api.inner())) { restore(b); api.refreshLegal(); movedUndo.push(snapshot()); } }
+          catch (e) { movedUndo.length = 0; console.warn('undo migration', e); }
         restore(mig.bytes);
         api.refreshLegal();                         // (saved by an older build: its pending moves, made again by this one)
         gameMeta = mig.meta;
         log = m.restore.log || [];
-        // the saved undo history: only snapshots of exactly this layout (a migrated save starts with none). Their
+        // the saved undo history: snapshots of exactly this layout, or moved to it above. Their
         // replay marks are gone (seq -1): an undo to one has the recorder look the position up (rematch)
         const sameLayout = (m.restore.meta?.inner >>> 0) === (api.inner() >>> 0) && mig.bytes.byteLength === api.sessSize();
-        const ud = sameLayout && Array.isArray(m.restore.undo) ? m.restore.undo.map((b) => new Uint8Array(b)) : [];
+        const ud = moved ? movedUndo : sameLayout && Array.isArray(m.restore.undo) ? m.restore.undo.map((b) => new Uint8Array(b)) : [];
         undoStack = ud.length && ud.every((b) => b.byteLength === api.sessSize()) ? ud.map((b) => { b.seq = -1; return b; }) : [];
         // a turn that was waiting for Confirm (TFMBot has not moved in the save) waits again
         awaitingConfirm = !!m.restore.held && undoStack.length > 0 && api.player() !== api.human() && api.kind() !== D.OVER && !settings.autoConfirm;
         confirmWhat = awaitingConfirm && m.restore.held === 'preludes' ? 'preludes' : '';
         sendStatic(curMap());                       // the saved game's own map
       } else {
-        newGame(m.seed, m.map ?? settings.map, m.humanFirst);
+        newGame(m.seed, m.map ?? settings.map, m.humanFirst, m.players, m.modes ?? settings.modes);
       }
       T.engine = wall();
       post({ t: 'timing', marks: T });
@@ -418,10 +445,13 @@ self.onmessage = async (e) => {
       // (fix: the map-mismatch guard's redraw, app.js present) only the map the engine is on: a guard that saw a view
       // from a game since replaced must not redraw that game's map over the new one
       if (m.fix && mapOk(m.map) !== curMap()) return;
+      // (m.venus: the viewer of a Venus Next replay -- the sixth milestone / award, Hoverlord / Venuphile, are in the static
+      // of a Venus game only: a throwaway Venus deal first. Only the viewer's own static worker asks: it has no game)
+      if (m.venus && !m.fix) { try { api.setVenus(1); api.newGame64(1, 0, 1, mapOk(m.map)); } catch {} }
       staticMap = -1;
       sendStatic(mapOk(m.map));
     } else if (m.t === 'new') {
-      newGame(m.seed, m.map ?? settings.map, m.humanFirst);
+      newGame(m.seed, m.map ?? settings.map, m.humanFirst, m.players, m.modes ?? settings.modes);
       post(state({ fresh: true }));
       runBot();
     } else if (m.t === 'save') {
@@ -449,6 +479,7 @@ self.onmessage = async (e) => {
       }
       const bd = api.deckN(), bc = api.discN();
       undoStack.push(mark(snapshot()));
+      if (kind === D.ACTION) prePlay = undoStack[undoStack.length - 1];
       const rc = applyAnswer(m);
       // (the setup answer in full -- corporation, preludes, the cards bought -- so a game's setup can be rebuilt from its log:
       // the bot's later picks depend on it; F163, 10-14)
@@ -498,7 +529,7 @@ self.onmessage = async (e) => {
       post({ t: 'thinking', on: true, msg: 'TFMBot is considering your options…' });
       const g = gameNo;
       try {
-        const r = await botCall(m.op === 'sellhint' ? 'sellhint' : 'hint');   // (sellhint: the Sell patents dialog's pick)
+        const r = await (m.op === 'sellhint' ? botCall('sellhint') : prePlay && api.kind() === D.TRIGGER ? botCall('prehint', prePlay) : botCall('hint'));   // (sellhint: the Sell patents dialog's pick)
         if (g === gameNo) post({ t: 'hint', idx: r.rc, think: r.think });
       } catch (err) { if (g === gameNo) post({ t: 'error', msg: String(err.message || err) }); }
       busy = false; hinting = false;
@@ -515,20 +546,9 @@ self.onmessage = async (e) => {
       post({ t: 'thinking', on: true, msg: 'TFMBot is considering your options…' });
       const s0 = snapshot(), p = [], g = gameNo;
       try {
-        const h = await botCall('hint').catch(() => null);   // (owner 12-19: the new AI's buy; an older botd answers -1)
+        const h = await botCall('hint').catch(() => null);   // (the bot's own choice for this buy)
         if (g === gameNo && (h?.rc === 0 || h?.rc === 1)) p.push(h.rc, 1 - h.rc);   // (as two outcomes: the pick wins)
-        for (const yes of p.length ? [] : [1, 0]) {
-          restore(s0);
-          if (M.ccall('tw_answer_buy', 'number', ['number'], [yes]) !== 0) { p.push(null); continue; }
-          // (the evaluator reads a position from the side of the player to move: yours, or 1 - TFMBot's -- two players)
-          const after = snapshot(), mover = api.player(), me = api.human();
-          restore(s0);
-          if (!(mover >= 0)) { p.push(null); continue; }
-          const r = await fetch(`${settings.apiBase.replace(/bot$/, 'eval')}?pid=${mover}`, { method: 'POST', body: after, headers: { 'content-type': 'application/octet-stream', 'x-tw-layout': String(layout) } });
-          const j = r.ok ? await r.json() : null;
-          if (g !== gameNo) break;
-          p.push(j && !j.err && typeof j.p === 'number' ? (mover === me ? j.p : 1 - j.p) : null);
-        }
+        // (its answer or none)
       } catch { /* (no pick: the dialog says nothing) */ } finally { if (g === gameNo) restore(s0); }
       const [pBuy, pDisc] = g === gameNo ? p : [];
       post({ t: 'buyhint', yes: pBuy == null && pDisc == null ? null : pDisc == null || (pBuy != null && pBuy > pDisc) ? 1 : 0 });
@@ -574,6 +594,7 @@ self.onmessage = async (e) => {
       const legal = JSON.parse(api.legal());
       try {
         const r = await rpCall(snapshot());
+        if (r.rc === -104) { post({ t: 'rpHint', i, err: 'mode' }); return; }     // (a mode the new AI does not play yet)
         post({ t: 'rpHint', i, rc: r.rc, think: r.think, act: r.rc >= 0 ? legal[r.rc] ?? null : null, ms: r.ms });
       } catch (e) { post({ t: 'rpHint', i, err: e.code || 'net' }); }
     }
@@ -599,20 +620,40 @@ async function loadEngine() {
 const randomU32 = () => { try { return self.crypto.getRandomValues(new Uint32Array(1))[0]; } catch { return (Math.random() * 2 ** 32) >>> 0; } };
 const randomU64 = () => { let w; try { w = self.crypto.getRandomValues(new Uint32Array(2)); } catch { w = [randomU32(), randomU32()]; } return (BigInt(w[1]) << 32n) | BigInt(w[0]); };
 const toSeed = (x) => { try { if (x == null || x === '') return null; const b = BigInt(x); return b >= 0n && b < 1n << 64n ? b : null; } catch { return null; } };
-function newGame(seed, map, humanFirst) {
+function newGame(seed, map, humanFirst, players, modes) {
   const s = toSeed(seed) ?? randomU64();
   const lo = Number(s & 0xffffffffn), hi = Number(s >> 32n);
   map = mapOk(map ?? 0);
-  humanFirst = humanFirst ?? settings.humanFirst ?? (randomU32() & 1);
-  humanFirst = humanFirst ? 1 : 0;
-  api.newGame64(lo, hi, humanFirst, map);
+  // 3-5 players (/experimental: settings.players): the human's place in the first generation's turn order, at random
+  const n = Math.max(2, Math.min(5, +(players ?? settings.players ?? 2) || 2));
+  let pos = null;
+  const md = { beginner: modes?.beginner ? 1 : 0, nopre: modes?.nopre ? 1 : 0 };
+  try { api.setModes(md.beginner, md.nopre); } catch { /* an engine without modes (the main site's) */ }
+  api.setBanPrecorps(modes?.noprecorp ? 1 : 0);
+  // [Colonies] 2-5 players
+  api.setColonies(modes?.colonies ? 1 : 0);
+  // [Venus Next] on /experimental: the Venus cards and track, World Government Terraforming (with or without Colonies)
+  // modes.nowgt: Venus Next without the World Government Terraforming step (tw_set_venus 2)
+  api.setVenus(modes?.venus ? (modes.nowgt ? 2 : 1) : 0);
+  api.setTurmoil(modes?.turmoil ? 1 : 0);   // [Turmoil] parties, delegates, global events (any mix with Venus / Colonies)
+  // [DEAL2] a new random game with an expansion or without
+  // Preludes is dealt from the whole 64-bit seed, and says so (deal2: its replay, its ?seed= link's rules). A seed that comes without the mark -- an older
+  // link, an older replay's "deal it again" -- deals what it always dealt
+  const deal2 = (toSeed(seed) == null || !!modes?.deal2) && hi !== 0 && !!(modes?.colonies || modes?.venus || modes?.turmoil || md.nopre);
+  api.setDeal(deal2 ? 2 : 1);
+  if (n > 2) { pos = randomU32() % n; humanFirst = pos === 0 ? 1 : 0; api.newGameN(lo, hi, n, pos, map); }
+  else {
+    humanFirst = humanFirst ?? settings.humanFirst ?? (randomU32() & 1);
+    humanFirst = humanFirst ? 1 : 0;
+    api.newGame64(lo, hi, humanFirst, map);
+  }
   gameNo++;
   undoStack = [];
   awaitingConfirm = false;
   finishing = false;
   // meta.seed stays the low 32-bit word as a NUMBER (the game logs' analysis tools key and sort on it); seed64 is the
   // whole seed, a decimal string (the ?seed= link). For a seed below 2^32 the two agree
-  gameMeta = { seed: lo, seed64: s.toString(), humanFirst, map: MAPS[map], mapId: map, started: new Date().toISOString(), sims: settings.sims, bot: 'server', inner: api.inner() >>> 0, ...(settings.tutorial ? { tutorial: 1 } : {}), ...(toSeed(seed) != null ? { chosen: 1 } : {}) };
+  gameMeta = { seed: lo, seed64: s.toString(), humanFirst, ...(n > 2 ? { players: n, pos } : {}), ...(md.beginner ? { beginner: 1 } : {}), ...(md.nopre ? { noPreludes: 1 } : {}), ...(modes?.colonies ? { colonies: 1 } : {}), ...(modes?.venus ? { venus: 1 } : {}), ...(modes?.venus && modes?.nowgt ? { nowgt: 1 } : {}), ...(modes?.turmoil ? { turmoil: 1 } : {}), ...(modes?.noprecorp ? { noprecorp: 1 } : {}), ...(deal2 ? { deal2: 1 } : {}), map: MAPS[map], mapId: map, started: new Date().toISOString(), sims: settings.sims, bot: 'server', inner: api.inner() >>> 0, ...(settings.tutorial ? { tutorial: 1 } : {}), ...(toSeed(seed) != null ? { chosen: 1 } : {}) };
   log = [];
   sendStatic(map);
 }

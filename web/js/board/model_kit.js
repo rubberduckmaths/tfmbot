@@ -2,6 +2,7 @@
 // Ecological Zone park): canvas textures, geometry kits, seeded randomness.
 import { BLANK_TEX } from './planet.js';
 import * as THREE from 'three';
+import { FESTIVE } from '../festive.js';
 import { mergeGeometries } from '../../vendor/BufferGeometryUtils.js';
 import { HEX_R, SUN } from './layout.js';
 
@@ -133,7 +134,7 @@ export function hexPath(g, w, h, inset = 0) {
 // (column pitch 1). capGeo maps u = 0.5 + x/(sqrt3*HEX_R*0.95),
 // v = 0.5 - y/(2*HEX_R*0.95); canvas textures flip v.
 export const CITY = { sx: 0.125, sy: 0.1125, street: 0.03, inset: 0.95 };
-export const CITY_FINE = { sx: 0.1, sy: 0.09, street: 0.024, inset: 0.95 };   // the dense city's finer grid (owner 10-17); fewer, fatter buildings (owner 11-01: they were tree-sized)
+export const CITY_FINE = { sx: 0.1, sy: 0.09, street: 0.024, inset: 0.95 };   // the dense city's finer grid; fewer, fatter buildings (they were tree-sized)
 export function cityGroundTex(G = CITY) {
   const fine = G !== CITY, nx = Math.round(0.625 / G.sx), ny = Math.round(0.675 / G.sy);   // (CITY: 5 x 6, as before)
   return canvasTex(fine ? 512 : 256, fine ? 592 : 296, (g, w, h) => {
@@ -224,7 +225,7 @@ export function clearingTex(kind) {
 }
 // building skins, tiled by world size (repeat wrapping): masonry facade with
 // windows, and a blue glass curtain wall; the emissive twins light windows
-// The classic city's "sandstone & teal" look (owner 10-10, after two review rounds: the night-time skyline read almost
+// The classic city's "sandstone & teal" look (after two review rounds: the night-time skyline read almost
 // black, the daylight one too grey): warm sand panels that belong on Mars, deep teal windows and glass; the emissive
 // maps carry a faint self-lit panel, since most of a city is wall in the towers' shade under a low ambient light (halved,
 // with the sand 8 % deeper, on the owner's "the cities can go slightly darker")
@@ -289,6 +290,8 @@ export function groundTex(kind) {
     if (kind === 'forest') {
       g.fillStyle = '#28501f'; g.fillRect(0, 0, w, h);
       for (let i = 0; i < 1100; i++) { g.fillStyle = `hsl(${90 + r() * 35},${35 + r() * 30}%,${12 + r() * 20}%)`; g.beginPath(); g.arc(r() * w, r() * h, 2 + r() * 7, 0, 7); g.fill(); }
+      // (holidays: snow on the floor, the green showing through)
+      if (FESTIVE) for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${236 + r() * 14},${243 + r() * 10},255,${0.35 + r() * 0.45})`; g.beginPath(); g.ellipse(r() * w, r() * h, 6 + r() * 15, 4 + r() * 9, r() * 3, 0, 7); g.fill(); }
     } else {
       g.fillStyle = '#5a6170'; g.fillRect(0, 0, w, h);
       g.strokeStyle = '#2b303a'; g.lineWidth = 9;

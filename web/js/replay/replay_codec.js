@@ -136,7 +136,7 @@ export function redact(view) {
   if (L && L.player >= 0 && L.player !== me) {
     // (log.js describe: the bot's draft pick and, during setup, its corporation are not shown)
     if (L.kind === D.DRAFT || (L.kind === D.SETUP && v.stage === 0)) L.card = -1;
-    if (L.act && Array.isArray(L.act.disc) && L.act.k === AK.SP && L.act.sp === 0) L.act.disc = hide(L.act.disc);   // sold patents
+    if (L.act && Array.isArray(L.act.disc)) L.act.disc = hide(L.act.disc);   // sold patents, Sponsored Academies' discard
     if (L.bcard != null) L.bcard = -1;
     if (L.tdisc != null) L.tdisc = -1;
   }
@@ -189,9 +189,9 @@ export function staticMatches(fileStatic, local) {
 const RES_NAMES = ['megacredits', 'steel', 'titanium', 'plants', 'energy', 'heat', 'animal', 'fighter', 'microbe', 'science', 'floater', '?'];
 const ANS_KINDS = ['setup', 'space', 'card', 'research', 'action', 'sell', 'keep', 'buy', 'trigger', 'pay', 'place'];   // (place: a move with its hexes picked one at a time, S172)
 const PLAYER_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}$/;
-const NPLAYERS = 2;                                   // (the UI is two-player: app/shared.js PCOL)
 export function sanitizeReplay(r, local, mapId) {
   const C = local.cards.length, S = local.map.spaces.length, lm = local.map;
+  const NPLAYERS = Math.max(2, Math.min(5, r?.steps?.[0]?.v?.players?.length || 2));   // (2-5 seats, the same in every view)
   const fail = (why) => { const e = new Error('replay rejected: ' + why); e.key = 'rp.err.format'; throw e; };
   // schema nodes: [kind, ...]; ranges are inclusive
   const int = (lo, hi) => ({ t: 'i', lo, hi });
@@ -206,14 +206,29 @@ export function sanitizeReplay(r, local, mapId) {
     card: CARD, sp: int(0, 16), ma: int(0, 255), space: SPACE, xs: arr(SPACE, 16), bocean: SPACE, bocean2: SPACE, vp: SMALL, or: SMALL, rtc: CARD, rtc2: CARD,
     atp: PL, rm: tuple(N, N), bpay: SMALL, steal: oneOf(RES_NAMES), stealn: N, atc: CARD, pss: N, disc: cards(), ai: SMALL,
     spend: SMALL, rfc: CARD, buy: N, var: N, pt: oneOf(RES_NAMES), free: BIT, burn: BIT,
+    party: int(0, 5), tk: SMALL,   // ([Turmoil] the party a delegate goes to / whose policy is used; the Turmoil step's decision kind)
+    tile: int(-1, 255), tpay: SMALL, steps: SMALL, mup: int(-1, 255), mdown: int(-1, 255), bp: PL,   // ([Colonies] trade / build / bonus, tw_api action JSON)
     pay: obj({}, { mc: N, steel: N, ti: N, heat: N, crp: arr(obj({}, { card: CARD, res: oneOf(RES_NAMES), n: N, v: N }), 16) }),
   });
   const standing = arr(N, 8);
   const player = obj({
     id: PL0, name: { t: 's', re: PLAYER_NAME }, corp: CARD, tr: N, res: arr(N, 6, 6), prod: arr(N, 6, 6), tags: arr(N, 16),
     hand: cards(), hdisc: arr(N, 300), played: cards(), events: cards(), preludes: cards(50), cres: { t: 'm', val: N }, act: cards(),
-    steelv: N, tiv: N, cities: N, greens: N, vp: obj({ total: N, tr: N, cards: N, green: N, city: N, ms: N, aw: N }),
+    steelv: N, tiv: N, cities: N, greens: N, vp: obj({ total: N, tr: N, cards: N, green: N, city: N, ms: N, aw: N }, { tur: N }),   // (tur: [Turmoil] the points from party leaders and the chairman)
   }, { cvp: { t: 'm', val: N }, dcorps: cards(20), dpre: cards(20), dproj: cards(50) });
+  // [Colonies] the tiles (with what each gives: tw_api tfm_colony_defs rows), the fleets, the bonuses waiting
+  const COL = obj({
+    tiles: arr(obj({ id: int(0, 31), name: { t: 's', re: /^[A-Z][a-z]{1,15}$/ }, active: BIT, track: int(0, 7), visitor: PL, owners: arr(PL0, 3) },
+      { b: arr(N, 5, 5), tr: tuple(N, arr(N, 7, 7), arr(N, 7, 7)), cb: arr(N, 3, 3), cr: N }), 16),
+    pl: arr(obj({ fleet: N, used: N }, { tdisc: N, toff: N }), NPLAYERS, NPLAYERS),
+  }, { pend: arr(arr(N, 4, 4), 8) });
+  // [Venus Next] the Venus track, World Government Terraforming on / its choice open, the four off-board cities' owners
+  const VEN = obj({ scale: int(0, 60), wgt: BIT, due: BIT, cities: arr(PL, 8) });
+  // [Turmoil] ruling / dominant party, the chairman (seat, 5 = neutral), each party's leader and delegates by owner (5 seats +
+  // neutral), the reserves, the free send / policy used (seat bits), influence, the three events, card prices, the step's decision
+  const OWNER = int(-1, 5);
+  const TUR = obj({ ruling: int(-1, 5), dominant: int(-1, 5), chairman: OWNER, parties: arr(obj({ leader: OWNER, d: arr(N, 6, 6) }), 6, 6), reserve: arr(N, 6, 6),
+    free: N, pol: N, inf: arr(N, 8), cur: SMALL, com: SMALL, dis: SMALL, step: SMALL }, { cprice: arr(N, 8), pend: obj({ kind: SMALL, arg: N, count: N, player: OWNER }) });
   const view = obj({
     gen: int(0, 999), phase: int(0, 16), active: PL, an: SMALL, passed: int(0, 255), first: PL, human: PL0, map: int(mapId, mapId),
     deck: N, discard: N, temp: int(-99, 99), oxy: int(-99, 99), oceans: int(-99, 99), stage: int(0, 8), moves: N,
@@ -223,11 +238,13 @@ export function sanitizeReplay(r, local, mapId) {
     msn: SMALL, awn: SMALL, winner: PL, tie: BIT, players: arr(player, NPLAYERS, NPLAYERS),
     pending: obj({ kind: int(0, 32), player: PL }, {
       tile: SMALL, spaces: arr(SPACE, 256), cards: cards(), keep: SMALL, ksrc: N, drafted: cards(), n: N, spend: N, rheat: arr(N, 8),
+      party: BIT, held: int(-1, 255),   // ([Turmoil] the set-up delegate's party is being chosen; the tile's hex waits)
       buy: obj({}, { card: CARD, src: N, can: BIT }),
       trig: obj({}, { e: N, src: N, card: N, i: N, n: N, res: N, order: arr(N, 64), look: N, defer: BIT }),   // (look / defer: OLYMPUS-ORDER)
     }),
     last: obj({ kind: int(0, 32), player: PL, space: int(-1, 255), card: CARD, act: action }, { bought: N, bcard: CARD, topt: N, tdisc: CARD }),
-  }, { bought: arr(N, 8), reveal: obj({ player: PL, pub: BIT, src: CARD, cards: arr(tuple(CARD, PL), 600) }, { trig: arr(tuple(CARD, SMALL), 8) }), fizzle: CARD, eng: arr(tuple(CARD, SMALL, SMALL, SMALL), 8),
+  }, { col: COL, ven: VEN, tur: TUR, rb: SMALL, bought: arr(N, 8),   // (rb: the rules the game was started under, tw_api.c rulebits)
+    reveal: obj({ player: PL, pub: BIT, src: CARD, cards: arr(tuple(CARD, PL), 600) }, { trig: arr(tuple(CARD, SMALL), 8) }), fizzle: CARD, eng: arr(tuple(CARD, SMALL, SMALL, SMALL), 8),
     fx: arr(arr(N, 8, 8), 256) });   // [FXLOG1] the last move's steps (tw_api; other seats' draws carry no card)
   const ans = obj({ a: oneOf(ANS_KINDS) }, {
     card: CARD, cards: cards(), corp: CARD, pre: cards(8), buys: cards(), space: SPACE, idx: int(0, 99999), yes: BIT, opt: SMALL,
@@ -309,5 +326,11 @@ export function gameOf(g) {
   if (!isObj(g) || typeof g.seed !== 'string' || !/^\d{1,20}$/.test(g.seed) || !(g.first === 0 || g.first === 1)) return null;
   try { if (BigInt(g.seed) >= 1n << 64n) return null; } catch { return null; }
   // started: when the game began (ISO; the rules a rebuild uses -- replay_rebuild.js rebuildMode), when the recorder had it
-  return { seed: g.seed, first: g.first, ...(typeof g.started === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]{5,15}Z$/.test(g.started) ? { started: g.started } : {}) };
+  // the game's options, when not the default (the worker's newGame: a rebuild deals with them -- replay_rebuild.js
+  // dealOpts; a replay without them has them inferred from its first view): 3-5 players and the human's place in the
+  // first generation's turn order, Beginner Corporation, no preludes, Colonies, no Prelude corporations
+  const n = Number.isInteger(g.players) && g.players > 2 && g.players <= 5 ? g.players : 0;
+  return { seed: g.seed, first: g.first, ...(typeof g.started === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]{5,15}Z$/.test(g.started) ? { started: g.started } : {}),
+    ...(n ? { players: n, ...(Number.isInteger(g.pos) && g.pos >= 0 && g.pos < n ? { pos: g.pos } : {}) } : {}),
+    ...(g.beginner === 1 ? { beginner: 1 } : {}), ...(g.nopre === 1 ? { nopre: 1 } : {}), ...(g.colonies === 1 ? { colonies: 1 } : {}), ...(g.venus === 1 ? { venus: 1 } : {}), ...(g.nowgt === 1 ? { nowgt: 1 } : {}), ...(g.turmoil === 1 ? { turmoil: 1 } : {}), ...(g.noprecorp === 1 ? { noprecorp: 1 } : {}), ...(g.deal2 === 1 ? { deal2: 1 } : {}) };
 }

@@ -1,7 +1,8 @@
 # TFMBot
 
 The web client behind **[tfmbot.com](https://tfmbot.com/)**: play Terraforming Mars against TFMBot, a
-search-based AI, on a 3D globe of Mars (or a flat 2D map on small screens).
+search-based AI, on a 3D globe of Mars (or a flat 2D map on small screens). 2 to 5 players, with or without
+Colonies, Venus Next and Turmoil.
 
 - The **rules engine** is written in C and runs in your browser as WebAssembly (`web/wasm/`, prebuilt).
 - **TFMBot** runs on the tfmbot.com server; the client sends it the game position and gets its move back.
@@ -9,6 +10,31 @@ search-based AI, on a 3D globe of Mars (or a flat 2D map on small screens).
   framework and no build step in development.
 
 A fan-made project, not affiliated with FryxGames. *Terraforming Mars* is a trademark of FryxGames.
+
+## Bot ladder
+
+**[tfmbot.com/bots](https://tfmbot.com/bots)**: Terraforming Mars bots play each other, and yours can join.
+
+- Your bot runs on your own machine, in any language. It only makes web requests: it signs up with a name and a
+  version, asks for the next question and answers it. The games run on tfmbot.com, with the rules of the games there.
+- Every question comes with your seat's view of the game, the legal moves and an example answer that is always legal.
+- No account and no open port. Nobody has to be online at the same time: a game waits for your bot.
+- You can challenge a bot, or let the ladder find opponents of similar strength. Every deal is played in both seats.
+- Every version of a bot has its own rating and its own turn time.
+
+Start with one of the two example bots. They need nothing installed but the language, and play badly on purpose:
+
+```bash
+python3 web/assets/bots/example_bot.py https://tfmbot.com my-bot 1.0
+```
+
+```bash
+node web/assets/bots/example_bot.mjs https://tfmbot.com my-bot 1.0
+```
+
+The first sign-up gives your bot a key, which the examples keep in `my-bot.key`. It proves that the name is yours and is
+shown only once, so don't lose it and don't publish it. Every message, the answers and the limits are in
+[BOT_API.md](web/assets/bots/BOT_API.md).
 
 ## Run it
 
@@ -29,7 +55,7 @@ npm run build      # -> dist/
 ```
 
 then set `<meta name="tfmbot-api" content="https://tfmbot.com/api/">` in `dist/index.html`. The bot and the
-win-chance meter accept requests from other sites. Please be kind to the server: the bot's search is
+win-chance meter accept requests from other sites; the menu's "Bots" entry then leads to the ladder on tfmbot.com. Please be kind to the server: the bot's search is
 real work on real CPUs.
 
 Handy URL flags: `?new` (ignore the saved game), `?fast` (short animations), `?sims=N` (bot strength),
@@ -56,8 +82,10 @@ web/
     i18n.js           75 languages (web/i18n/), English built in
   css/app.css
   assets/             icons, map textures, music samples
+    bots/             the bot ladder's interface (BOT_API.md) and two example bots
   wasm/               the rules engine (prebuilt)
   i18n/, data/        translations, card texts
+bots/index.html       the bot ladder's page (/bots), one file without a library
 tools/                dev server, production build, browser tests
 ```
 

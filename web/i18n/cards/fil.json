@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Kumperensya sa Olympus",
-  "desc": "Kapag naglaro ka ng tag ng agham, kasama ang isang ito, magdagdag ng yamang agham sa barahang ito, o mag-alis ng yamang agham mula sa barahang ito para bumunot ng baraha."
+  "effects": [
+   "Kapag naglaro ka ng tag ng agham, kasama ang isang ito, magdagdag ng yamang agham sa barahang ito, o mag-alis ng yamang agham mula sa barahang ito para bumunot ng baraha."
+  ]
  },
  "Physics Complex": {
   "name": "Kompleks ng Pisika",
@@ -335,8 +337,7 @@
   "desc": "Taasan ang iyong produksyon ng M€ nang 1 antas para sa bawat tag ng kalawakan na mayroon ang iyong mga KALABAN."
  },
  "Trans-Neptune Probe": {
-  "name": "Probe Lampas sa Neptune",
-  "desc": "Isang probe sa malalim na kalawakan: may halagang 1 VP."
+  "name": "Probe Lampas sa Neptune"
  },
  "Tropical Resort": {
   "name": "Tropikal na Resort",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Ibon",
-  "desc": "Bawasan ang produksyon ng halaman ng kahit sinong manlalaro nang 2 antas. 1 VP bawat hayop sa barahang ito.",
+  "desc": "Bawasan ang produksyon ng halaman ng kahit sinong manlalaro nang 2 antas.",
   "actions": [
    "Magdagdag ng hayop sa barahang ito."
   ],

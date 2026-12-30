@@ -2,15 +2,17 @@
 // hints, the win-chance meter and the end-of-game screen.
 import { LANGS, fmtNum, getLang, has as tHas, onLangChange, setLang, t, tj } from '../i18n.js';
 import { gfx, FPS_MODES } from '../board/quality.js';
+import { METER_CAL } from '../meter_cal.js';
 import { replayUrl } from '../replay/replay.js';
 import { $, h, esc } from '../dom.js';
 import { D } from '../protocol.js';
 import { MAPS } from './content.js';
-import { ANIM_SPEEDS, CARD_SIZES, FEED_KEY, FONT_SIZES, PCOL, PHONE_DRAWER, Q, REPLAY, SAVE_KEY, SEED_Q, SMALL_SCREEN, TUTORIAL, boot, maName, pace, seedParity, anonId, tiedIds } from './shared.js';
+import { ANIM_SPEEDS, CARD_SIZES, EXP, FEED_KEY, FONT_SIZES, MODES_KEY, NPLAYERS_KEY, PCOL, PHONE_DRAWER, Q, REPLAY, SAVE_KEY, SEED_Q, SEED_RULES, SMALL_SCREEN, TUTORIAL, boot, maName, modesPref, nPlayersPref, pace, rulesOf, seedParity, anonId, tiedIds } from './shared.js';
 import { apiUrl } from '../paths.js';
+import { SIMS_KEY } from '../sims.js';
 import { asset } from '../assets.js';
 import { cardArtOn, setCardArt } from '../cards/card_art.js';
-import { SIMS_KEY } from '../sims.js';
+import { calmFestive, festiveSetting, installFestive } from '../festive.js';
 
 // [F109 / METER1, tfmc 045cc58] the meter shows evald's p through training's display calibration, fitted on this site's
 // games (Platt per generation bucket, cross-validated by game): the raw p under-read the human, most in the late game
@@ -21,7 +23,8 @@ import { SIMS_KEY } from '../sims.js';
 // than v3's line (S254 is overconfident v humans: raw slope 0.73). Held out: 5x5 CV by game over 1,678 games -0.0079 [-0.0125, -0.0038]
 // log-loss v the v3 line, temporal -0.0163 [-0.033, -0.0027]; the 48-game pre-registered split alone is inconclusive. Was (v3, MCAL3):
 // [[4, -0.157, 1.0049], [7, -0.0212, 1.0106], [9, 0.2611, 1.0404], [Infinity, 0.677, 1.1839]]
-const METER_CAL = [[4, -0.0538, 0.4778], [7, 0.0834, 0.6004], [9, 0.3208, 0.7138], [Infinity, 0.7871, 0.8866]];   // [MCAL7 10-31] value a4660ea0 (tools/mcal7)
+// the live critic's (12-24): js/meter_cal.js
+// was: [[4, -0.0538, 0.4778], [7, 0.0834, 0.6004], [9, 0.3208, 0.7138], [Infinity, 0.7871, 0.8866]] [MCAL7 10-31] value a4660ea0 (tools/mcal7)
 // was (S254): [[4, -0.1081, 0.617], [7, 0.0579, 0.7307], [9, 0.336, 0.8054], [Infinity, 0.7673, 0.9395]]
 // was (S102 head, METER1): [[4, -0.063, 1.1935], [7, 0.3454, 1.2237], [9, 0.6444, 1.35], [Infinity, 1.2057, 1.6251]]
 export const meterCal = (p, gen) => {
@@ -153,7 +156,7 @@ export class AppChrome {
   // one fixed moment, the start of each of your turns. It is not read off the bot's move search: that
   // blends win and margin, takes the best move's optimistic score and resamples hidden cards every
   // move, so it jumps around.
-  // Settings > "Win chance" (owner 10-16): the choice kept in 'odds' (the older phones-only 'phoneOdds' opt-in carries over), else on by
+  // Settings > "Win chance": the choice kept in 'odds' (the older phones-only 'phoneOdds' opt-in carries over), else on by
   // default on desktop and off on phones. this.oddsOn, read once (not 'showOdds': that's the meter's draw method)
   oddsPref() {
     if (this.oddsOn == null) {
@@ -164,11 +167,15 @@ export class AppChrome {
   }
   evalIfTurnStart() {
     if (REPLAY != null) return;
-    // Settings > "Win chance" off: no meter and no request (owner 10-16, a player: one setting, on by default on desktop and off on
+    // Settings > "Win chance" off: no meter and no request (a player: one setting, on by default on desktop and off on
     // phones -- where it is a plain "62%" in the top bar -- and anyone can switch it, on any device)
-    if (!this.oddsPref()) { $('#odds')?.remove(); return; }
+    // (a multiplayer game -- html.mp -- against people: no estimated win chance -- the browser holds only its own view, and the
+    // table's recommendations option is about recommendations)
+    if (!this.oddsPref() || document.documentElement.classList.contains('mp')) { $('#odds')?.remove(); return; }
     const v = this.view;
     if (!v || !this.lastSaveBytes || (this.queue && this.queue.length) || v.stage !== 2) return;
+    // (nor without Prelude or with the Beginner Corporation: its calibration is from standard games. At a turn's start both players' preludes are out)
+    if (v.players.length !== 2 || v.col || v.ven || v.tur || (v.pending.kind === D.ACTION && v.players.every((p) => !p.preludes?.length)) || v.players.some((p) => p.corp === 0)) { $('#odds')?.remove(); return; }   // (no win estimate we trust in these modes yet)
     if (v.pending.kind !== D.ACTION || v.pending.player !== v.human || v.an !== 0) return;
     const key = `${v.gen}:${v.moves}`;
     if (this.evalKey === key) return;
@@ -181,20 +188,22 @@ export class AppChrome {
     // [tfmc S204] when the game is about to end, evald works the result out from final scoring (r.pf: the remaining
     // options played out to the final score over guesses of the hidden cards, already calibrated): shown as is
     const v = this.view, raw = Math.max(0, Math.min(1, p)), fin = r?.pf != null;
-    const pYou = fin ? Math.max(0, Math.min(1, r.pf)) : meterCal(raw, gen);
+    // (3+ players: the max^n root's own win share, uncalibrated -- meterCal is fitted on 2-player games)
+    const multi = v.players.length > 2, cal = (x, g) => (multi ? Math.max(0, Math.min(1, x)) : meterCal(x, g));
+    const pYou = fin ? Math.max(0, Math.min(1, r.pf)) : cal(raw, gen);
     // the ▲/▼ change only between two readings from generation 2 on (gen 1 swings a lot); two value-net readings both
     // read through THIS generation's calibration, so entering a new bucket is no swing; with a final-scoring reading on
     // either side, the two shown values
-    const prev = this.oddsGen >= 2 && gen >= 2 && this.oddsRaw != null ? (fin || this.oddsFin ? this.odds : meterCal(this.oddsRaw, gen)) : null;
+    const prev = this.oddsGen >= 2 && gen >= 2 && this.oddsRaw != null ? (fin || this.oddsFin ? this.odds : cal(this.oddsRaw, gen)) : null;
     this.odds = pYou; this.oddsRaw = raw; this.oddsGen = gen; this.oddsFin = fin;
     // (kept with the generation for the end-of-game chart: winChart)
     const hg = (this.history || []).find((x) => x.gen === gen); if (hg) hg.w = Math.round(pYou * 1000) / 1000;
     let el = $('#odds');
     if (!el) { el = h('div', 'odds'); el.id = 'odds'; $('#top').insertBefore(el, $('#top .spacer')); }
-    el.title = fin ? t('odds.titleFinal') : t('odds.title', { sd: Math.round(((meterCal(raw + (sd || 0), gen) - meterCal(raw - (sd || 0), gen)) / 2) * 100) });
+    el.title = fin ? t('odds.titleFinal') : t('odds.title', { sd: Math.round(((cal(raw + (sd || 0), gen) - cal(raw - (sd || 0), gen)) / 2) * 100) });
     const d = prev != null ? Math.round((pYou - prev) * 100) : 0;
     const delta = d ? `<small style="color:${d > 0 ? '#7dffb0' : '#ff9b9b'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</small>` : '';
-    el.innerHTML = `<span class="ol">${esc(t('odds.label'))}</span><div class="ob"><div style="width:${Math.round(pYou * 100)}%;background:${PCOL[v.human]}"></div><div style="flex:1;background:${PCOL[1 - v.human]}"></div></div><b>${Math.round(pYou * 100)}%</b>${delta}`;
+    el.innerHTML = `<span class="ol">${esc(t('odds.label'))}</span><div class="ob"><div style="width:${Math.round(pYou * 100)}%;background:${PCOL[v.human]}"></div><div style="flex:1;background:${multi ? '#5a5f6e' : PCOL[1 - v.human]}"></div></div><b>${Math.round(pYou * 100)}%</b>${delta}`;
   }
 
   // the settings in two tabs (a player: the menu was cluttered): Game (how TFMBot and your turns play) and Display
@@ -218,7 +227,7 @@ export class AppChrome {
   }
 
   // a tile to place (setup tiles, bonus oceans, a card's tile): TFMBot's hex -- think.tile.pick, else the rc's place in
-  // pending.spaces -- flashes and is named; the placement stays the player's (owner 12-19: tile hints too)
+  // pending.spaces -- flashes and is named; the placement stays the player's (tile hints too)
   showTileHint(idx, think) {
     const sps = this.view?.pending?.spaces || [], s = think?.tile?.pick ?? (idx >= 0 ? sps[idx] : null);
     if (s == null || s < 0 || !sps.includes(s)) return;
@@ -280,7 +289,7 @@ export class AppChrome {
         // the end of a replay: watch it again, or play
         box.appendChild(h('div', 'sub', esc(t('rp.endSub', { n: v.gen }))));
         // its deal, when the replay recorded it: the same two links as a game's own end -- they open the game page (a player)
-        const rg = this.replay?.r?.game, se = rg?.seed != null ? this.seedEnd({ seed: rg.seed, map: v.map, first: rg.first }, false) : null;
+        const rg = this.replay?.r?.game, se = rg?.seed != null ? this.seedEnd({ ...rg, map: v.map }, false) : null;
         if (se) box.appendChild(se);
         const foot = h('div', 'foot');
         foot.appendChild(h('div', 'info', ''));
@@ -360,21 +369,21 @@ export class AppChrome {
   }
 
   // map: 0 Tharsis, 1 Hellas, 2 Elysium, 7 Vastitas Borealis; omitted = last used
-  newGame(map, seed, humanFirst) {
+  newGame(map, seed, humanFirst, quick = null) {   // (quick: the title's Play -- its own players and rules, the New game choices kept)
     // a game in progress left for a new one after its first generation: abandoned (the all-time stats)
     const v = this.view;
     if (REPLAY == null && !TUTORIAL && v && v.pending.kind !== D.OVER && v.gen >= 2) { const s = this.stats(); s.ab++; this.saveStats(s); }
     localStorage.removeItem(SAVE_KEY);
     localStorage.removeItem(FEED_KEY);
-    if (map != null) try { localStorage.setItem('map', String(map)); } catch {}
+    if (map != null && !quick) try { localStorage.setItem('map', String(map)); } catch {}
     this.closeModal();
     $('#menu').classList.add('hidden');
     this.queue = [];
     this.gameEpoch = (this.gameEpoch || 0) + 1; this.awaitFresh = true;   // (app.js present / onMsg: the old game's views)
-    this.worker.postMessage({ t: 'new', map: map ?? +(localStorage.getItem('map') || 0), ...(seed != null ? { seed, humanFirst } : {}) });
+    this.worker.postMessage({ t: 'new', map: map ?? +(localStorage.getItem('map') || 0), players: quick?.players ?? nPlayersPref(), modes: quick?.modes ?? modesPref(), ...(seed != null ? { seed, humanFirst } : {}) });
     if (this.audio.musicOn) this.audio.startMusic();      // (wound down for a replay opened in another tab: back with a new game)
   }
-  // a replay opened in a new tab (it has its own music): this tab's music winds down, the player's setting kept (owner)
+  // a replay opened in a new tab (it has its own music): this tab's music winds down, the player's setting kept
   windDownMusic() { this.audio.stopMusic(2.5); }
 
   // a ?seed= link opened while a game of yours is in progress: that game was restored -- start the link's game only if asked
@@ -383,16 +392,16 @@ export class AppChrome {
     if (!v) return;
     const seed = SEED_Q, map = Q.has('map') ? +Q.get('map') : this.game?.map ?? 0;
     if (seed == null) return;
-    const drop = () => { const u = new URL(location.href); ['seed', 'first'].forEach((k) => u.searchParams.delete(k)); history.replaceState(null, '', u.href); };
+    const drop = () => { const u = new URL(location.href); ['seed', 'first', 'rules'].forEach((k) => u.searchParams.delete(k)); history.replaceState(null, '', u.href); }, as = { players: 2, modes: SEED_RULES };
     const first = Q.get('first') === '1' ? 1 : Q.get('first') === '0' ? 0 : seedParity(seed);
-    if (v.pending.kind === D.OVER) { drop(); this.newGame(map, seed, first); return; }   // (a finished game: nothing to keep)
+    if (v.pending.kind === D.OVER) { drop(); this.newGame(map, seed, first, as); return; }   // (a finished game: nothing to keep)
     this.flowModalOpen = true;
     this.modal((box) => {
       box.appendChild(h('h2', '', esc(t('seed.offerTitle', { seed }))));
       box.appendChild(h('div', 'sub', esc(t('seed.offerSub', { n: v.gen }))));
       const foot = h('div', 'foot'); foot.appendChild(h('div', 'info', ''));
       const keep = h('button', 'ghost', esc(t('seed.keep'))); keep.onclick = () => { drop(); this.closeModal(); this.setupDecision(); };
-      const go = h('button', 'primary', esc(t('seed.start'))); go.onclick = () => { drop(); this.newGame(map, seed, first); };
+      const go = h('button', 'primary', esc(t('seed.start'))); go.onclick = () => { drop(); this.newGame(map, seed, first, as); };
       foot.append(keep, go); box.appendChild(foot);
     });
   }
@@ -400,13 +409,14 @@ export class AppChrome {
   dealOf() {
     if (REPLAY == null) return this.game;
     const rg = this.replay?.r?.game;
-    return rg?.seed != null ? { seed: rg.seed, map: this.view?.map, first: rg.first } : null;
+    return rg?.seed != null ? { ...rg, map: this.view?.map } : null;
   }
   // the reproducible link of the game being played (the menu's "Copy link"); swap: the same deal from TFMBot's seat
   seedUrl(swap = false, g = this.game) {
-    if (!g || g.seed == null) return null;
+    if (!g || g.seed == null || g.players > 2) return null;
     const u = new URL(location.href.split('?')[0]);
     u.searchParams.set('seed', String(g.seed)); u.searchParams.set('map', String(g.map ?? 0)); u.searchParams.set('first', String((g.first ? 1 : 0) ^ (swap ? 1 : 0)));
+    const r = Object.keys(rulesOf(g)); if (r.length) u.searchParams.set('rules', r.join());
     return u.href;
   }
   // the end of a game: its seed (64 bits from the browser's CSPRNG: worker.js newGame) and two links that deal it again --
@@ -416,7 +426,7 @@ export class AppChrome {
   // itself (another tab, shared) deals the same game through ?seed= (app.js)
   // (g: another deal -- a replay's; here = false: the links only navigate, the page they are on plays no game)
   seedEnd(g = this.game, here = true) {
-    if (!g || g.seed == null || TUTORIAL) return null;
+    if (!g || g.seed == null || TUTORIAL || g.players > 2) return null;   // (3+ players: the links' seat swap is 2-player)
     const el = h('div', 'seedend');
     el.appendChild(h('div', 'se-l', esc(t('seed.label', { seed: g.seed }))));
     for (const swap of [false, true]) {
@@ -425,7 +435,7 @@ export class AppChrome {
       a.onclick = (e) => {
         if (!here || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;   // (a new tab or window, or a replay page: the link)
         e.preventDefault(); this.audio.tick();
-        this.newGame(g.map ?? 0, g.seed, (g.first ? 1 : 0) ^ (swap ? 1 : 0));
+        this.newGame(g.map ?? 0, g.seed, (g.first ? 1 : 0) ^ (swap ? 1 : 0), { players: 2, modes: rulesOf(g) });
       };
       el.appendChild(a);
     }
@@ -435,6 +445,8 @@ export class AppChrome {
 
   // choose the map for a new game (first start and New game)
   mapChooser(firstRun = false) {
+    // /experimental: the start page (start.js) -- the same page again after a language change
+    if (EXP) return this.startScreen(firstRun, this.choosingMap ? this.startView || 'main' : 'main');
     let last = 0;
     try { last = +(localStorage.getItem('map') || 0); } catch {}
     const inGame = !firstRun && this.view && this.view.pending.kind !== D.OVER && this.view.stage === 2;
@@ -443,9 +455,30 @@ export class AppChrome {
     (firstRun ? this.modal : this.menuModal).call(this, (box) => {
       box.classList.add('mapbox');
       box.appendChild(h('h2', '', esc(t(firstRun ? 'maps.titleFirst' : 'maps.title'))));
-      box.appendChild(h('div', 'sub', esc(t(inGame ? 'maps.abandon' : 'maps.sub'))));
+      box.appendChild(h('div', 'sub', esc(t(inGame ? 'maps.abandon' : EXP ? 'maps.subExp' : 'maps.sub'))));
       // a first visit: the guided tutorial game (app/tutorial.js), one link away
-      if (firstRun && !TUTORIAL) box.appendChild(h('div', 'tutlink', `<a href="./?tutorial">${esc(t('tut.offer'))}</a>`));
+      if (firstRun && !TUTORIAL && !EXP) box.appendChild(h('div', 'tutlink', `<a href="./?tutorial">${esc(t('tut.offer'))}</a>`));
+      // /experimental: how many players (you + 1-4 bots), remembered; the map card then starts the game
+      if (EXP) {
+        const row = h('div', 'nplayers', `<span>${esc(t('exp.players'))}</span>`);
+        for (let n = 2; n <= 5; n++) {
+          const b = h('button', 'np' + (n === nPlayersPref() ? ' on' : ''), String(n));
+          b.onclick = () => { this.audio.tick(); try { localStorage.setItem(NPLAYERS_KEY, String(n)); } catch {} row.querySelectorAll('.np').forEach((x) => x.classList.toggle('on', x === b)); };
+          row.appendChild(b);
+        }
+        row.appendChild(h('small', '', esc(t('exp.playersNote'))));
+        box.appendChild(row);
+        // game modes: Beginner Corporation for everyone (no setup choices: 42 M€ and the 10 cards, free), and
+        // no preludes; remembered, used by the next game the map card starts
+        const md = modesPref(), mrow = h('div', 'nplayers modes');
+        // (Colonies: only with ?colonies=1)
+        for (const [k, key] of [['beginner', 'exp.modeBeginner'], ['nopre', 'exp.modeNoPre'], ['colonies', 'exp.modeColonies']]) {
+          const lb = h('label', '', `<input type="checkbox"${md[k] ? ' checked' : ''}> ${esc(t(key))}`);
+          lb.querySelector('input').onchange = (e) => { const cur = modesPref(); cur[k] = e.target.checked; try { localStorage.setItem(MODES_KEY, JSON.stringify(cur)); } catch {} };
+          mrow.appendChild(lb);
+        }
+        box.appendChild(mrow);
+      }
       const grid = h('div', 'maps');
       for (const m of MAPS) {
         const b = h('button', 'mapcard' + (m.id === last ? ' last' : ''), `
@@ -454,7 +487,7 @@ export class AppChrome {
           <div class="mlist"><b>${esc(t('maps.ms'))}</b> ${m.ms.map((n) => esc(maName(n))).join(' · ')}</div>
           <div class="mlist"><b>${esc(t('maps.aw'))}</b> ${m.aw.map((n) => esc(maName(n))).join(' · ')}</div></div>`);
         // first start: the default game is already dealt on the stored map -- keep it if that's the pick
-        b.onclick = () => { this.audio.tick(); this.choosingMap = false; if (firstRun && m.id === (this.view?.map ?? 0)) { try { localStorage.setItem('map', String(m.id)); } catch {} this.closeModal(); this.setupDecision(); } else this.newGame(m.id); };
+        b.onclick = () => { this.audio.tick(); this.choosingMap = false; if (firstRun && m.id === (this.view?.map ?? 0) && (this.view?.players.length ?? 2) === nPlayersPref()) { try { localStorage.setItem('map', String(m.id)); } catch {} this.closeModal(); this.setupDecision(); } else this.newGame(m.id); };
         grid.appendChild(b);
       }
       // a surprise: any map, picked at random
@@ -464,7 +497,7 @@ export class AppChrome {
       rb.onclick = () => {
         this.audio.tick(); this.choosingMap = false;
         const m = MAPS[Math.floor(Math.random() * MAPS.length)];
-        if (firstRun && m.id === (this.view?.map ?? 0)) { try { localStorage.setItem('map', String(m.id)); } catch {} this.closeModal(); this.setupDecision(); } else this.newGame(m.id);
+        if (firstRun && m.id === (this.view?.map ?? 0) && (this.view?.players.length ?? 2) === nPlayersPref()) { try { localStorage.setItem('map', String(m.id)); } catch {} this.closeModal(); this.setupDecision(); } else this.newGame(m.id);
       };
       grid.appendChild(rb);
       box.appendChild(grid);
@@ -481,8 +514,12 @@ export class AppChrome {
   bindChrome() {
     const unlock = () => { this.audio.unlock(); $('#btn-music').classList.toggle('off', !this.audio.musicOn); };
     addEventListener('pointerdown', unlock, { once: false, capture: true });
+    addEventListener('keydown', (e) => { if (!e.isTrusted || e.key === 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return; unlock(); }, { capture: true });   // (the menu by keyboard)
+    addEventListener('pagehide', () => this.audio.remember());   // (another page of the site goes on with the piece: audio.js)
+    try { if (sessionStorage.getItem('tfmweb.piece')) this.audio.autoStart(); } catch {}
     $('#btn-undo').onclick = () => { this.lastUndoAt = Date.now(); this.audio.tick(); this.flow = null; this.board.clearHighlight(); this.worker.postMessage({ t: 'undo' }); };
     $('#btn-confirm').onclick = () => { this.audio.turn(); this.worker.postMessage({ t: 'confirm' }); };
+    $('#btn-skip').onclick = () => this.skipGen();
     $('#btn-hint').onclick = () => { this.hintAsked = this.view?.moves; this.worker.postMessage({ t: 'hint' }); };
     // (a hidden list forgets its scroll: it opens at the newest entries -- a player had to scroll down to them)
     $('#btn-log').onclick = () => { if (!$('#log').classList.toggle('hidden')) { const L = $('#log-list'); L.scrollTop = L.scrollHeight; } };
@@ -522,7 +559,7 @@ export class AppChrome {
     const fine = $('#menu .fine'); if (fine) fine.before(sr); else $('#btn-new').closest('.row').after(sr);   // (under New game when the fine print is gone)
     // (a random seed is a secret while the game is on: it deals the whole game again in another tab, every future draw
     // included -- tfmc F152 H152.3. Shown once the game is over; a seed the player chose (a ?seed= link) is no secret)
-    $('#btn-menu').addEventListener('click', () => { const g = this.dealOf(), live = this.view?.pending?.kind !== D.OVER; const hide = !g || g.seed == null || (REPLAY == null && live && !g.chosen); sr.classList.toggle('hidden', hide); sr.querySelector('.sl').textContent = hide ? '' : t('seed.label', { seed: g.seed }); });
+    $('#btn-menu').addEventListener('click', () => { const g = this.dealOf(), live = this.view?.pending?.kind !== D.OVER; const hide = !g || g.seed == null || g.players > 2 || (REPLAY == null && live && !g.chosen); sr.classList.toggle('hidden', hide); sr.querySelector('.sl').textContent = hide ? '' : t('seed.label', { seed: g.seed }); });
     $('#seed-copy').onclick = () => {
       const url = this.seedUrl(false, this.dealOf()); if (!url) return;
       const done = () => this.toast(t('seed.copied'), '#7dffb0');
@@ -587,12 +624,14 @@ export class AppChrome {
     const pz = h('label', '', `<span data-i18n="menu.panels">${esc(t('menu.panels'))}</span>
       <select id="set-panels">${opt('row', 'panels.row')}${opt('stack', 'panels.stack')}</select>`);
     fz.after(pz);
-    // the win chance (owner 10-16): on by default on desktop, off on phones (space, and no evaluator request unless asked for); a
+    // the win chance: on by default on desktop, off on phones (space, and no evaluator request unless asked for); a
     // choice made is kept, on any device ('odds'; the older phones-only 'phoneOdds' opt-in carries over)
     const po = h('label', '', `<input type="checkbox" id="set-odds"> <span data-i18n="menu.odds">${esc(t('menu.odds'))}</span>`);
     pz.after(po);
     const ca = h('label', '', `<input type="checkbox" id="set-cardart"> <span data-i18n="menu.cardArt">${esc(t('menu.cardArt'))}</span>`);
     po.after(ca);
+    const fv = festiveSetting(); if (fv) ca.after(fv);      // (the holiday look: in season only)
+    installFestive({ low: () => gfx.level === 'low' }); gfx.relief = calmFestive;
     $('#set-cardart').checked = cardArtOn();
     $('#set-cardart').onchange = (e) => setCardArt(e.target.checked);
     this.oddsPref();

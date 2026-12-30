@@ -45,7 +45,7 @@ import { viewKey } from './replay_rebuild.js';
 import { TUTORIAL } from '../app/shared.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
-export const REPLAY_ID = /^\d{4}[0-9A-Za-z]{10}$/;
+export const REPLAY_ID = /^(?:\d{4}[0-9A-Za-z]{10}|L[0-9A-Za-z]{13})$/;      // (L...: a game of the bot ladder)
 export const replayUrl = (id) => new URL(`./?replay=${id}`, location.href.split('?')[0]).href;
 const buildId = () => (document.querySelector('script[type=module]')?.src.match(/\/v\/([0-9a-f]{6,})\//) || [])[1] || 'dev';
 const MAX_STEPS = 8000, MAX_BYTES = 24e6;          // in-memory bound (a real game is ~300 steps, ~150 KB)
@@ -57,7 +57,7 @@ const store = {
     if (this.p) return this.p;
     this.p = new Promise((res) => {
       try {
-        const r = indexedDB.open(TUTORIAL ? 'tfmweb-replay-tut' : 'tfmweb-replay', 1);   // (the tutorial's game records apart: one recording per store)
+        const r = indexedDB.open(TUTORIAL ? 'tfmweb-replay-tut' : self.TFM_EXP ? 'tfmweb-replay-exp' : 'tfmweb-replay', 1);   // (the tutorial's game records apart: one recording per store; /experimental's too)
         r.onupgradeneeded = () => { r.result.createObjectStore('steps'); r.result.createObjectStore('meta'); };
         r.onsuccess = () => res(r.result);
         r.onerror = r.onblocked = () => res(null);
@@ -136,7 +136,7 @@ export class Recorder {
     if (rec.gid !== this.gid) await this.begin(rec);
     // the deal (seed, seat order): the viewer rebuilds the game from it to ask TFMBot about a position (💡)
     // (started: when the game began -- a rebuild picks its rules by it, replay_rebuild.js rebuildMode)
-    const g = gameOf({ seed: rec.game?.seed, first: rec.game?.first, started: rec.game?.started });
+    const g = gameOf(rec.game);   // (gameOf keeps only the deal's fields: seed, seat, start, the game's options)
     if (g && (!this.game || (!this.game.started && g.started))) { this.game = g; this.saveMeta(); }
     if (!this.full) rec.v = redact(this.app.mask(rec.v));   // (a recording begun redacted stays redacted)
     if (rec.dropFrom != null) {
@@ -252,7 +252,7 @@ const HINT_KINDS = [D.SETUP, D.DRAFT, D.RESEARCH, D.ACTION, D.FG, D.PRELUDE_PLAY
 
 // this build's cards + one map, from its own engine in a worker of its own (only the
 // 'static' request: no game, no bot, nothing saved) -> {data, map}
-function localStatic(map) {
+function localStatic(map, venus = false) {
   return new Promise((res, rej) => {
     let w;
     try { w = new Worker(WORKER_URL, { type: 'module' }); } catch (e) { return rej(e); }
@@ -260,7 +260,7 @@ function localStatic(map) {
     const timer = setTimeout(() => done(rej, new Error('engine timeout')), 120000);
     w.onmessage = (e) => { const m = e.data; if (m?.t === 'static') done(res, m); else if (m?.t === 'error') done(rej, new Error(m.msg)); };
     w.onerror = (e) => done(rej, new Error(e.message || 'engine failed to load'));
-    w.postMessage({ t: 'static', map: Number.isInteger(map) ? map : -1 });
+    w.postMessage({ t: 'static', map: Number.isInteger(map) ? map : -1, ...(venus ? { venus: 1 } : {}) });
   });
 }
 
@@ -295,7 +295,8 @@ export class ReplayViewer {
     if (bad) return this.fail(bad);
     const mapId = r.steps[0].v.map;
     let local;
-    try { local = await localStatic(mapId); } catch (e) { console.info('replay: engine', e?.message || e); return this.fail('rp.err.load'); }
+    // (a Venus Next game: its static has the sixth milestone / award)
+    try { local = await localStatic(mapId, !!r.steps[0].v?.ven); } catch (e) { console.info('replay: engine', e?.message || e); return this.fail('rp.err.load'); }
     if (local.map !== mapId) return this.fail('rp.err.format');
     if (!staticMatches(r.static, local.data)) return this.fail('rp.err.version');
     let rp;
@@ -389,7 +390,8 @@ export class ReplayViewer {
   }
   stepOf(i) {
     const st = this.steps[i], a = this.views[i - 1], flip = this.seat !== this.human0;
-    const who = st.who && flip ? { human: 'bot', bot: 'human' }[st.who] : st.who;   // ('human' = the seat watched from)
+    // ('human' = the seat watched from; with 3-5 players another seat's own decisions are told by whose they are)
+    const who = st.who && flip ? (a.players.length > 2 ? (a.pending.player === this.seat ? 'human' : 'bot') : { human: 'bot', bot: 'human' }[st.who]) : st.who;
     return { who: who || (a.pending.player === a.human ? 'human' : 'bot'), kind: st.kind ?? a.pending.kind };
   }
   // the human's recorded answer at step i (only theirs is recorded: from the other seat, none)
@@ -411,7 +413,7 @@ export class ReplayViewer {
       this.pace.skip = false;
       this.cleanup();
       const [vi, d] = this.P[this.target];
-      this.setSeat(this.views[0].players.find((p) => p.id !== this.seat).id);
+      const ids = this.views[0].players.map((p) => p.id); this.setSeat(ids[(ids.indexOf(this.seat) + 1) % ids.length]);   // (round the table)
       this.positions();
       this.precompute();
       this.feed(0, true);              // (the log starts over for this seat: the render below appended onto the other seat's)
@@ -669,7 +671,7 @@ export class ReplayViewer {
   // the setup, a draft, a research... -- is a step of its own before this one: replay_dec.js)
   async offer(i) {
     const A = this.app, a = this.views[i - 1], pd = a.pending;
-    if (pd.player !== a.human || pd.kind !== D.TILE || !(pd.spaces || []).length) return;
+    if (pd.player !== a.human || pd.kind !== D.TILE || pd.party || !(pd.spaces || []).length) return;
     A.board.highlight(pd.spaces, () => {}, ['city', 'greenery', 'ocean'][pd.tile] || 'special');
     await this.sleep(1100);
     A.board.clearHighlight();
@@ -754,7 +756,7 @@ export class ReplayViewer {
       note(t('rec.thinking'));
       const rb = await this.rebuild((f) => note(`${t('rec.thinking')} ${Math.round(f * 100)}%`));
       const m = i <= rb.ok ? await this.rpAsk(i) : { i, err: 'na', why: rb.why };
-      if (!m.err || m.err === 'na') this.hints.set(i, m);
+      if (!m.err || m.err === 'na' || m.err === 'mode') this.hints.set(i, m);
       if (this.tv() === i) this.showRpHint(i, m);
     } finally {
       this.hintAt = null;
@@ -777,7 +779,7 @@ export class ReplayViewer {
         g = res.ok ? gameOf(await res.json().catch(() => null)) : null;
       }
       if (!g) return { ok: -1, why: 'no seed' };
-      return this.rpPost({ t: 'rpInit', apiBase: apiUrl('bot'), rp: { views: this.raw, steps: this.steps, seed: g.seed, first: g.first, started: g.started, partial: r.partial, full: r.full, created: r.created } }, 'rpReady', null, { ok: -1, why: 'engine' });
+      return this.rpPost({ t: 'rpInit', apiBase: apiUrl('bot'), rp: { views: this.raw, steps: this.steps, ...gameOf(g), partial: r.partial, full: r.full, created: r.created } }, 'rpReady', null, { ok: -1, why: 'engine' });
     })();
     return this.rbP;
   }
@@ -821,7 +823,7 @@ export class ReplayViewer {
     const A = this.app, db = A.db, v = this.views[i], nx = this.views[i + 1], k = v.pending.kind, th = m.think;
     const tileAt = k === D.TILE ? th?.tile?.pick ?? (m.rc >= 0 ? v.pending.spaces?.[m.rc] : null) : null;
     if (m.err || !(th?.setup || th?.pick || th?.top?.length || m.act || tileAt != null)) {
-      const msg = m.err === 'version' ? t('toast.reloadManual') : m.err === 'busy' || m.err === 'net' ? t('rp.hintLater') : this.naText(m.why);
+      const msg = m.err === 'version' ? t('toast.reloadManual') : m.err === 'busy' || m.err === 'net' ? t('rp.hintLater') : m.err === 'mode' ? t('rp.modeNA') : this.naText(m.why);
       this.hintBox(`💡 ${esc(msg)}`, [], '');
       return;
     }
@@ -833,7 +835,7 @@ export class ReplayViewer {
     if (th?.setup) {
       const g = played.groups || [];
       title = esc(t('rec.pick'));
-      rows = [[t('tab.corp'), [th.setup.corp], g[0]?.chosen], [t('tab.preludes'), th.setup.pre, g[1]?.chosen], [t('rp.projects'), th.setup.buys, g[2]?.chosen]]
+      rows = [[t('tab.corp'), [th.setup.corp], g[0]?.chosen], [t('tab.preludes'), (th.setup.pre || []).filter((c) => c >= 0), g[1]?.chosen], [t('rp.projects'), th.setup.buys, g[2]?.chosen]]
         .map(([label, ids, ch]) => row(`<i>${esc(label)}</i>${names(ids, ch)}`));
     } else if (k === D.TILE) {
       // a tile: TFMBot's hex, named and flashed (what was played is the caption below)

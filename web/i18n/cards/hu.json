@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olympus konferencia",
-  "desc": "Amikor tudomány ikont játszol ki, ezt is beleértve, vagy tégy egy tudomány-erőforrást erre a kártyára, vagy vegyél le róla egy tudomány-erőforrást, hogy húzz egy kártyát."
+  "effects": [
+   "Amikor tudomány ikont játszol ki, ezt is beleértve, vagy tégy egy tudomány-erőforrást erre a kártyára, vagy vegyél le róla egy tudomány-erőforrást, hogy húzz egy kártyát."
+  ]
  },
  "Physics Complex": {
   "name": "Fizikai intézet",
@@ -335,8 +337,7 @@
   "desc": "Növeld a M€-termelésed 1 értékkel minden űr ikon után, amely az ELLENFELEIDNEK van!"
  },
  "Trans-Neptune Probe": {
-  "name": "Transzneptun szonda",
-  "desc": "Mélyűri szonda: 1 GyP-t ér."
+  "name": "Transzneptun szonda"
  },
  "Tropical Resort": {
   "name": "Trópusi pihenő",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Madarak",
-  "desc": "Csökkentsd bárki palántatermelését 2 értékkel! 1 GyP minden állat után ezen a kártyán.",
+  "desc": "Csökkentsd bárki palántatermelését 2 értékkel!",
   "actions": [
    "Tégy egy állatot erre a kártyára!"
   ],

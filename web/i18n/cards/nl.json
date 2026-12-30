@@ -216,7 +216,9 @@
  },
  "Olympus Conference": {
   "name": "Olympusconferentie",
-  "desc": "Als je een Wetenschap-symbool speelt, inclusief dit: voeg een wetenschapsgrondstof toe aan deze kaart, of verwijder er een om een kaart te trekken."
+  "effects": [
+   "Als je een Wetenschap-symbool speelt, inclusief dit: voeg een wetenschapsgrondstof toe aan deze kaart, of verwijder er een om een kaart te trekken."
+  ]
  },
  "Physics Complex": {
   "name": "Natuurkundecomplex",
@@ -335,8 +337,7 @@
   "desc": "Verhoog je M€-productie 1 stap per Ruimte-symbool van je TEGENSTANDERS."
  },
  "Trans-Neptune Probe": {
-  "name": "Trans-Neptunussonde",
-  "desc": "Een diepe-ruimtesonde: 1 OP waard."
+  "name": "Trans-Neptunussonde"
  },
  "Tropical Resort": {
   "name": "Tropisch Resort",
@@ -470,7 +471,7 @@
  },
  "Birds": {
   "name": "Vogels",
-  "desc": "Verlaag willekeurige plantproductie 2 stappen. 1 OP per dier op deze kaart.",
+  "desc": "Verlaag willekeurige plantproductie 2 stappen.",
   "actions": [
    "Voeg een dier toe aan deze kaart."
   ],
